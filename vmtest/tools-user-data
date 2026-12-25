@@ -1,0 +1,74 @@
+#!/bin/sh
+# Runs as root in the guest at first boot; everything goes to the serial port, which the host
+# logs. "XTFS-VM:" lines are the results.
+exec > /dev/ttyu0 2>&1
+conscontrol add ttyu0 2>/dev/null
+step() { echo "XTFS-VM: $*"; }
+ok() { what=$1; shift; if "$@" > /tmp/ok.log 2>&1; then step "ok    $what"; else step "WRONG $what"; tail -5 /tmp/ok.log; fi; }
+no() { what=$1; shift; if "$@" > /tmp/ok.log 2>&1; then step "WRONG $what (it was let)"; else step "ok    $what"; fi; }
+step begin "$(uname -r)"
+mkdir -p /t && mount -t cd9660 /dev/iso9660/CIDATA /t || step "WRONG no cidata"
+mkdir -p /b /x /ref && cp /t/newfs_xtfs /t/fsck_xtfs /t/mount_xtfs /t/fsx /b/ && chmod +x /b/*
+kldload fusefs || step "WRONG no fusefs"
+ended() { i=0; while kill -0 $1 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; ! kill -0 $1 2>/dev/null; }
+# Stuck: what everything is waiting in, and the end.
+(sleep 600; step "WRONG stuck"; ps -axww -o pid,ppid,state,wchan,time,command | grep -E 'xtfs|cp |rm |umount|fsync|sh '; procstat -kk $(pgrep 'mount_xtfs|cp|rm|umount|fsync') ; mount; step end; sync; poweroff) &
+gone() { i=0; while pgrep -q mount_xtfs && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; ! pgrep -q mount_xtfs; }
+I=/xtfs.img
+ok "format"                      /b/newfs_xtfs -s 400m -L Stick $I
+M=$(mdconfig -a -t vnode -f $I)
+ok "mount a device"              /b/mount_xtfs /dev/$M /x
+mount | grep /x; df -h /x
+no "a second mount of it"        /b/mount_xtfs /dev/$M /mnt
+cp -R /usr/share/man/man[1-9] /usr/share/zoneinfo /ref/
+start=$(date +%s)
+ok "copy $(find /ref -type f | wc -l | tr -d ' ') files" cp -R /ref/ /x/
+step "copied in $(( $(date +%s) - start )) s"
+ok "they're the same"            diff -r /ref /x
+ok "sync"                        sync
+ok "one large file"              dd if=/dev/random of=/x/large bs=1m count=100
+A=$(sha256 -q /x/large)
+ok "rename"                      mv /x/zoneinfo /x/zones
+ok "over another file"           sh -c 'echo one > /x/1; echo two > /x/2; mv /x/1 /x/2; [ "$(cat /x/2)" = one ] && ! [ -e /x/1 ]'
+ok "chmod and touch"             sh -c 'chmod 600 /x/2 && touch -t 202001020304.05 /x/2 && [ "$(stat -f "%Lp %Sm" -t %Y%m%d%H%M%S /x/2)" = "600 20200102030405" ]'
+no "another user reads it"       su -m nobody -c 'cat /x/2'
+no "another user writes here"    su -m nobody -c 'touch /x/3'
+no "a symbolic link"             ln -s a /x/link
+no "a hard link"                 ln /x/2 /x/hard
+ok "a hole"                      sh -c 'truncate -s 3g /x/hole && [ "$(du -k /x/hole | cut -f1)" -lt 100 ] && echo end >> /x/hole && tail -c 4 /x/hole | grep -q end && rm /x/hole'
+ok "a program run from it"       sh -c 'cp /bin/echo /x/echo && /x/echo hello'
+ok "still open when removed"     sh -c 'exec 3<>/x/open; echo kept >&3; rm /x/open; [ ! -e /x/open ]; exec 3>&-'
+ok "fsx: 20,000 random steps, mapped too" /b/fsx -N 20000 -S 7 -q /x/fsx
+no "a full disk"                 dd if=/dev/zero of=/x/full bs=1m
+ok "room again"                  sh -c 'rm /x/full; sleep 1; dd if=/dev/zero of=/x/again bs=1m count=50 && rm /x/again'
+ok "10,000 files in a folder"    sh -c 'mkdir /x/many; cd /x/many; jot 10000 | xargs touch; [ $(ls | wc -l) -eq 10000 ]'
+ok "and gone"                    rm -r /x/many
+ok "unmount"                     umount /x
+ok "the program ends"            gone
+ok "fsck"                        /b/fsck_xtfs /dev/$M
+ok "mount again, read-only"      /b/mount_xtfs -o ro /dev/$M /x
+no "written though read-only"    touch /x/no
+ok "the large file is the same"  sh -c "[ \$(sha256 -q /x/large) = $A ]"
+ok "and all the others"          sh -c 'diff -r /ref/zoneinfo /x/zones && diff -r /ref/man1 /x/man1'
+umount /x; gone
+# Ended at once while it's being written to: whole afterwards, and what was synced is there.
+for n in 1 2 3 4 5 6 7 8; do
+	/b/mount_xtfs -o commit=1 /dev/$M /x; rm -rf /x/part*
+	echo "synced $n" > /x/synced$n; fsync /x/synced$n
+	(k=0; while [ -f /x/synced$n ] && cp -R /ref/man3 /x/part$k; do k=$((k + 1)); rm -rf /x/part$((k - 1)); done) > /dev/null 2>&1 & W=$!
+	sleep $((n % 3 + 1)).$((n * 7 % 10)); kill -0 $W && busy=yes || busy=no
+	pkill -9 mount_xtfs; gone
+	# (Its writer ends by an error before it's unmounted: /x is a folder of this disk afterwards.)
+	ok "its writer is told"      ended $W
+	umount -f /x 2>/dev/null
+	ok "it was being written to" [ $busy = yes ]
+	ok "fsck after kill $n"      /b/fsck_xtfs /dev/$M
+	/b/mount_xtfs -o ro /dev/$M /x
+	ok "what was synced is there" sh -c "[ \"\$(cat /x/synced$n)\" = 'synced $n' ]"
+	umount /x; gone
+done
+no "anything of it on this disk"   sh -c 'ls /x | grep -q .'
+mdconfig -d -u $M
+step end
+sync
+poweroff

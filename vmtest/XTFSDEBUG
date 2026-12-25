@@ -1,0 +1,15 @@
+include GENERIC
+ident XTFSDEBUG
+nomakeoptions DEBUG
+nomakeoptions WITH_CTF
+nooptions KDTRACE_HOOKS
+nooptions DDB_CTF
+options DDB
+options KDB_TRACE
+options KDB_UNATTENDED
+options INVARIANTS
+options INVARIANT_SUPPORT
+options WITNESS
+options WITNESS_SKIPSPIN
+options DEBUG_VFS_LOCKS
+options DIAGNOSTIC

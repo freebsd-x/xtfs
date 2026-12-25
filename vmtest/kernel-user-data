@@ -1,0 +1,18 @@
+#!/bin/sh
+# The kernel driver's test. Runs as root in the guest at first boot; "XTFS-VM:" lines are the
+# results. With a kernel on the CD, that's put in and started first, and the test runs from rc.local.
+exec > /dev/ttyu0 2>&1
+conscontrol add ttyu0 2>/dev/null
+mkdir -p /t && mount -t cd9660 /dev/iso9660/CIDATA /t || echo "XTFS-VM: WRONG no cidata"
+cp /t/kerneltest.sh /root/kerneltest.sh
+if [ -f /t/kernel.gz ]; then
+	mkdir -p /boot/xtfsdebug && gunzip -c /t/kernel.gz > /boot/xtfsdebug/kernel
+	printf 'kernel="xtfsdebug"\nmodule_path="/boot/xtfsdebug;/boot/modules"\n' >> /boot/loader.conf
+	printf '#!/bin/sh\nmount -t cd9660 /dev/iso9660/CIDATA /t\nsh /root/kerneltest.sh\n' > /etc/rc.local
+	echo "XTFS-VM: starting again, with the checking kernel"
+	sync; reboot
+else
+	# (Only for after a crash: it says so then.)
+	printf '#!/bin/sh\n[ -f /root/done ] || sh /root/kerneltest.sh\n' > /etc/rc.local
+	sh /root/kerneltest.sh
+fi
