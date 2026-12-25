@@ -105,6 +105,10 @@ find_it() {
 }
 gone() { ! dd if="/dev/$D" of=/dev/null bs=4096 count=1 2>/dev/null; }
 for n in 1 2 3; do
+	# (Waits for as long as it takes: nothing is mounted yet.)
+	echo; echo ">>> Pull $n of 3. Take hold of the stick (or the card reader's plug), but leave it in."; printf '\a'
+	echo ">>> Press Enter when you're ready. A few seconds later you're told to pull it out."
+	[ -n "$PRETEND" ] || read -r _
 	ok "mount"              on
 	mkdir "$X/pull$n" || exit 1
 	echo 0 > "$W/last"
@@ -112,17 +116,20 @@ for n in 1 2 3; do
 	(k=1; while echo "round $n, file $k" > "$X/pull$n/$k" && fsync "$X/pull$n/$k"; do echo $k > "$W/last.new"; mv "$W/last.new" "$W/last"; k=$((k + 1)); done) 2>/dev/null & WR=$!
 	(k=0; while [ -d "$X/pull$n" ] && cp -R "$W/ref/man3" "$X/more$k"; do rm -rf "$X/more$k"; k=$((k + 1)); done) > /dev/null 2>&1 & CP=$!
 	sleep $((n + 2))
-	echo; echo ">>> Pull the stick out NOW, without unmounting it ($n of 3)."; printf '\a'
+	echo; echo ">>> PULL IT OUT NOW ($n of 3)."; printf '\a'
 	[ -n "$PRETEND" ] && mdconfig -d -o force -u "$D"
-	i=0; while ! gone && [ $i -lt 240 ]; do sleep 0.5; i=$((i + 1)); done
-	gone || { say "WRONG it wasn't pulled out for two minutes"; bad=$((bad + 1)); exit 1; }
+	i=0; while ! gone && [ $i -lt 600 ]; do
+		sleep 0.5; i=$((i + 1)); [ $((i % 20)) -eq 0 ] && { echo ">>> It's still in: pull it out."; printf '\a'; }
+	done
+	gone || { say "WRONG it wasn't pulled out for five minutes"; bad=$((bad + 1)); exit 1; }
+	echo ">>> It's out. Keep it out until you're told."
 	ok "what writes to it is told" ended $WR 60
 	ok "and what copies"    ended $CP 60
 	WR=; CP=; last=$(cat "$W/last")
 	ok "unmount without it" off -f
 	mounted && exit 1
 	say "      pulled out after $last files were safe"
-	echo; echo ">>> Put it back in."
+	echo; echo ">>> PUT IT BACK IN."; printf '\a'
 	[ -n "$PRETEND" ] && mdconfig -a -t vnode -f "$PRETEND" > /dev/null
 	i=0; D=; while ! D=$(find_it) && [ $i -lt 180 ]; do sleep 1; i=$((i + 1)); done
 	[ -n "$D" ] || { say "WRONG no stick with our volume came back in three minutes"; bad=$((bad + 1)); exit 1; }
