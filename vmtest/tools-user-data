@@ -69,6 +69,16 @@ for n in 1 2 3 4 5 6 7 8; do
 done
 no "anything of it on this disk"   sh -c 'ls /x | grep -q .'
 mdconfig -d -u $M
+# The stick's test, with an image for the stick: refused, not confirmed, and then all of it.
+truncate -s 1g /stick.img; S=$(mdconfig -a -t vnode -f /stick.img)
+cp /t/stick.sh /b/stick.sh; export XTFS_PRETEND=/stick.img
+no "a stick that isn't there"    sh /b/stick.sh md99
+no "this disk"                   sh /b/stick.sh vtbd0
+no "one not confirmed"           sh -c "echo no | sh /b/stick.sh $S"
+ok "and nothing was written"     cmp -n 1048576 /stick.img /dev/zero
+echo "erase $S" | sh /b/stick.sh $S > /tmp/stick.log 2>&1; r=$?
+sed 's/^/stick| /' /tmp/stick.log
+ok "the stick's test"            [ $r -eq 0 ]
 step end
 sync
 poweroff

@@ -30,7 +30,12 @@ if [ -f "$DK/kernel" ]; then
 fi
 C=$VM/cd-tools; rm -rf "$C"; mkdir -p "$C"
 for t in newfs_xtfs fsck_xtfs mount_xtfs fsx; do cp "$VM/build/tools/$t" "$C/"; done
+cp "$X/tests/stick.sh" "$C/"
 cp "$X/vmtest/tools-user-data" "$C/user-data"
+# (And the test of a real stick, with its programs, in a folder of its own.)
+rm -rf "$VM/stick"; mkdir -p "$VM/stick"
+for t in newfs_xtfs fsck_xtfs mount_xtfs fsx; do cp "$VM/build/tools/$t" "$VM/stick/"; done
+cp "$X/tests/stick.sh" "$VM/stick/"
 printf 'instance-id: xtfs-tools\nlocal-hostname: xtfs-tools\n' > "$C/meta-data"
 makefs -t cd9660 -o rockridge -o label=CIDATA "$VM/cd-tools.iso" "$C"
 cp "$X/vmtest/run.sh" "$VM/run.sh"
