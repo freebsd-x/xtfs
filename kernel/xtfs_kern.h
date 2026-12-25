@@ -14,6 +14,7 @@
 #include <sys/malloc.h>
 #include <sys/mount.h>
 #include <sys/sx.h>
+#include <sys/taskqueue.h>
 #include <sys/vnode.h>
 
 #include "xtfs.h"
@@ -34,6 +35,7 @@ struct xm {                             /* a mount */
     struct bufobj *bo;
     off_t media;
     size_t most;                        /* bytes the device takes at once */
+    struct timeout_task look;           /* each second: is the device still there? */
     bool set_uid, set_gid;              /* -o uid=, gid=: whose everything is said to be */
     uid_t uid;
     gid_t gid;

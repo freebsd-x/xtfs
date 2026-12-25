@@ -10,6 +10,7 @@
 #include <sys/priv.h>
 #include <sys/proc.h>
 #include <sys/rwlock.h>
+#include <sys/taskqueue.h>
 #include <sys/time.h>
 #include <vm/vm.h>
 #include <vm/uma.h>
@@ -143,7 +144,25 @@ int xtfs_flush(struct mount *mp) {
     return xtfs_errno(e);
 }
 
+/* Pulled out: it's unmounted, as nothing on it can be reached any more, and a stick put back in has
+ * its place again. Looked for each second, as nobody tells a mount that's doing nothing. (UFS does
+ * the same once a read or write says ENXIO.) */
+static void look(void *arg, int pending __unused) {
+    struct xm *xm = arg;
+    struct mount *mp = xm->mp;
+    /* (No covered vnode yet: it's being mounted still.) */
+    if (atomic_load_ptr(&xm->dev->si_devsw) == NULL && mp->mnt_vnodecovered != NULL) {
+        printf("xtfs: %s: gone, so it's unmounted\n", mp->mnt_stat.f_mntfromname);
+        vfs_ref(mp);
+        dounmount(mp, MNT_FORCE | MNT_RECURSE | MNT_DEFERRED, curthread);   /* (only queued here) */
+        return;
+    }
+    taskqueue_enqueue_timeout(taskqueue_thread, &xm->look, hz);
+}
+
 static void close_dev(struct xm *xm) {
+    while (taskqueue_cancel_timeout(taskqueue_thread, &xm->look, NULL) != 0)
+        taskqueue_drain_timeout(taskqueue_thread, &xm->look);
     if (xm->cp) {
         vn_lock(xm->devvp, LK_EXCLUSIVE | LK_RETRY);
         g_topology_lock();
@@ -172,6 +191,7 @@ static int mount_dev(struct vnode *odevvp, struct mount *mp) {
     dev_ref(dev);
     struct xm *xm = malloc(sizeof *xm, M_XTFS, M_WAITOK | M_ZERO);
     sx_init(&xm->lock, "xtfs volume");         /* (vnodes' locks are called "xtfs") */
+    TIMEOUT_TASK_INIT(taskqueue_thread, &xm->look, 0, look, xm);
     xm->mp = mp;
     xm->devvp = devvp;
     xm->odevvp = odevvp;
@@ -223,6 +243,7 @@ static int mount_dev(struct vnode *odevvp, struct mount *mp) {
     mp->mnt_kern_flag |= MNTK_USES_BCACHE | MNTK_LOOKUP_SHARED | MNTK_EXTENDED_SHARED;
     MNT_IUNLOCK(mp);
     if (i.read_only) printf("xtfs: %s: read-only: %s\n", devtoname(dev), xtfs_error(i.read_only));
+    taskqueue_enqueue_timeout(taskqueue_thread, &xm->look, hz);
     return 0;
 }
 

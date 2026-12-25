@@ -164,7 +164,13 @@ for n in 1 2 3; do
 	ok "what writes to it is told" ended $WR 60
 	ok "and what copies"    ended $CP 60
 	WR=; CP=; last=$(cat "$W/last")
-	ok "unmount without it" off -f
+	if [ -n "$KERNEL" ]; then
+		i=0; while mounted && [ $i -lt 40 ]; do sleep 0.5; i=$((i + 1)); done
+		ok "it's unmounted by itself" sh -c "! mount -p | awk '{print \$2}' | grep -qx '$X'"
+		off -f
+	else
+		ok "unmount without it" off -f
+	fi
 	mounted && exit 1
 	say "      pulled out after $last files were safe"
 	echo; echo ">>> PUT IT BACK IN."; printf '\a'

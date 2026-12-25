@@ -78,6 +78,8 @@ ok "somebody else's, by uid="    sh -c "mount -t xtfs -o uid=65534,gid=65534 /de
 umount /x
 # The device goes while it's being written to: whole afterwards, and what was synced is there.
 lost() { dmesg | grep -c "the last changes aren't on it"; }
+# (By itself: nobody unmounts it.)
+closed() { i=0; while mount -p | awk '{print $2}' | grep -qx /x && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; ! mount -p | awk '{print $2}' | grep -qx /x; }
 for n in 1 2 3 4 5 6 7 8 9 10; do
 	mt /dev/$M /x; rm -rf /x/part*
 	echo "synced $n" > /x/synced$n; fsync /x/synced$n
@@ -88,7 +90,8 @@ for n in 1 2 3 4 5 6 7 8 9 10; do
 	kill -0 $W && busy=yes || busy=no
 	mdconfig -d -o force -u $M
 	kill $S; wait 2>/dev/null
-	ok "unmount, the device gone $n" umount -f /x
+	ok "unmounted by itself, the device gone $n" closed
+	closed || umount -f /x
 	ok "it was being written to"     sh -c "[ $busy = yes ] && [ $(lost) -gt $before ]"
 	M=$(mdconfig -a -t vnode -f $I)
 	ok "fsck after pull $n"      /b/fsck_xtfs /dev/$M
@@ -97,6 +100,27 @@ for n in 1 2 3 4 5 6 7 8 9 10; do
 	ok "the large file is the same" sh -c "[ \$(sha256 -q /x/large) = $A ]"
 	umount /x
 done
+# Gone while nothing was done with it; and with a file open and a folder somebody is in.
+mt /dev/$M /x; mdconfig -d -o force -u $M
+ok "an idle one is unmounted by itself" closed
+M=$(mdconfig -a -t vnode -f $I)
+ok "and mounted again, put back in" mt /dev/$M /x
+(cd /x && exec sleep 15) & C=$!
+(exec 3< /x/large; sleep 15) & O=$!
+sleep 0.5; mdconfig -d -o force -u $M
+ok "one that's in use, too"      closed
+closed || umount -f /x
+kill $C $O; wait 2>/dev/null
+M=$(mdconfig -a -t vnode -f $I)
+# Unmounted by hand at about the moment it's done by itself.
+n=0; while [ $n -lt 20 ]; do
+	n=$((n + 1)); mt /dev/$M /x || step "WRONG mount $n of 20"; echo $n > /x/hand
+	mdconfig -d -o force -u $M; sleep 0.$((n % 10))$((n * 3 % 10)); umount -f /x 2>/dev/null
+	closed || step "WRONG still mounted, $n of 20"
+	M=$(mdconfig -a -t vnode -f $I)
+done
+step "ok    20 unmounted by hand at the same moment"
+ok "fsck after them"             /b/fsck_xtfs /dev/$M
 mdconfig -d -u $M
 # Not XTFS, and one that's broken: said so, and nothing worse.
 dd if=/dev/random of=/junk bs=1m count=40 2>/dev/null; J=$(mdconfig -a -t vnode -f /junk)
