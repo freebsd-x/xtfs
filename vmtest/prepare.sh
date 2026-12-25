@@ -15,7 +15,7 @@ cd_of() { # name, its module
 	C=$VM/cd-$1; rm -rf "$C"; mkdir -p "$C"
 	cp "$VM"/build/tools/newfs_xtfs "$VM"/build/tools/fsck_xtfs "$VM"/build/tools/fsx "$VM"/build/tools/racetest "$C/"
 	cp "$2" "$C/xtfs.ko"
-	cp "$X/vmtest/kerneltest.sh" "$C/"; cp "$X/vmtest/kernel-user-data" "$C/user-data"
+	cp "$X/vmtest/kerneltest.sh" "$X/tests/stick.sh" "$C/"; cp "$X/vmtest/kernel-user-data" "$C/user-data"
 	printf 'instance-id: xtfs-%s\nlocal-hostname: xtfs-%s\n' "$1" "$1" > "$C/meta-data"
 	[ "$1" = checks ] && gzip -c "$DK/kernel" > "$C/kernel.gz"
 	makefs -t cd9660 -o rockridge -o label=CIDATA "$VM/cd-$1.iso" "$C"
@@ -34,8 +34,8 @@ cp "$X/tests/stick.sh" "$C/"
 cp "$X/vmtest/tools-user-data" "$C/user-data"
 # (And the test of a real stick, with its programs, in a folder of its own.)
 rm -rf "$VM/stick"; mkdir -p "$VM/stick"
-for t in newfs_xtfs fsck_xtfs mount_xtfs fsx; do cp "$VM/build/tools/$t" "$VM/stick/"; done
-cp "$X/tests/stick.sh" "$VM/stick/"
+for t in newfs_xtfs fsck_xtfs mount_xtfs fsx racetest; do cp "$VM/build/tools/$t" "$VM/stick/"; done
+cp "$X/tests/stick.sh" "$VM/cd-plain/xtfs.ko" "$VM/stick/"
 printf 'instance-id: xtfs-tools\nlocal-hostname: xtfs-tools\n' > "$C/meta-data"
 makefs -t cd9660 -o rockridge -o label=CIDATA "$VM/cd-tools.iso" "$C"
 cp "$X/vmtest/run.sh" "$VM/run.sh"

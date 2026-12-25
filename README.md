@@ -39,7 +39,7 @@ different names.
 
     sh tests/run.sh                     # the library and tools, on image files; no root needed
     sh vmtest/prepare.sh                # the driver and real mounts, in virtual machines (bhyve)
-    sudo sh tests/stick.sh              # a real USB stick, by the tools; lists them, erases only when told to
+    sudo sh tests/stick.sh              # a real USB stick; lists them, erases only when told to (-k: by xtfs.ko)
 
 The tests cut the power at random points with what wasn't flushed lost, missing or torn, damage
 volumes at random, and pull a virtual disk out while it's being written to.

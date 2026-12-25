@@ -1,8 +1,12 @@
 #!/bin/sh
-# XTFS on a real USB stick, by the tools (fusefs). EVERYTHING ON THE STICK IS LOST.
+# XTFS on a real USB stick, by the tools (fusefs) or the kernel's driver. EVERYTHING ON THE STICK
+# IS LOST.
 #   sudo sh stick.sh             which sticks are there; nothing is changed
 #   sudo sh stick.sh da0         the test: it says what's on it and asks first
-# The programs (newfs_xtfs, fsck_xtfs, mount_xtfs, fsx) are beside this script or in $TOOLS.
+#   sudo sh stick.sh -k da0      the same by xtfs.ko, loaded for the test and unloaded after it.
+#                                A mistake in it can stop the whole computer: save your work first.
+# The programs (newfs_xtfs, fsck_xtfs, fsx, and mount_xtfs or xtfs.ko and racetest) are beside this
+# script or in $TOOLS.
 #
 # Only a USB disk (daN) that isn't in use is taken. It's formatted, files are copied and compared,
 # and it's pulled out three times while it's written to, when you're told to.
@@ -24,12 +28,17 @@ if [ $# -eq 0 ]; then
 	echo "USB sticks here:"; sticks | while read -r d m; do echo "  $d  $m  $(($(diskinfo "/dev/$d" | cut -f3) / 1000000000)) GB"; done
 	echo "To test one (everything on it is lost):  sudo sh $0 NAME"; exit 0
 fi
-[ $# -eq 1 ] || fail "one stick at a time"
+KERNEL=; [ "$1" = -k ] && { KERNEL=yes; shift; }
+[ $# -eq 1 ] || fail "one stick at a time, by its name"
 D=$1
 case $D in *[!a-z0-9]*) fail "$D: the name only, like da0";; esac
 MODEL=$(sticks | awk -v d="$D" '$1 == d { $1 = ""; print substr($0, 2) }')
 [ -n "$MODEL" ] || fail "$D isn't a USB stick that's plugged in. Without a name I list them"
-for t in newfs_xtfs fsck_xtfs mount_xtfs fsx; do [ -x "$TOOLS/$t" ] || fail "$TOOLS/$t is missing"; done
+for t in newfs_xtfs fsck_xtfs fsx $([ -n "$KERNEL" ] && echo racetest || echo mount_xtfs); do [ -x "$TOOLS/$t" ] || fail "$TOOLS/$t is missing"; done
+if [ -n "$KERNEL" ]; then
+	[ -f "$TOOLS/xtfs.ko" ] || fail "$TOOLS/xtfs.ko is missing"
+	kldstat -q -m xtfs && fail "xtfs.ko is loaded already: kldunload xtfs first"
+fi
 
 # In use? (One mounted by a label is noticed below, as GEOM doesn't let it be written to.)
 used() { mount -p | awk '{print $1}'; swapinfo | awk 'NR > 1 {print $1}'; zpool status -P 2>/dev/null | awk '$1 ~ "^/dev/" {print $1}'; }
@@ -40,6 +49,8 @@ echo "This is $D: $MODEL, $(($(diskinfo "/dev/$D" | cut -f3) / 1000000000)) GB"
 gpart show "$D" 2>/dev/null
 for p in /dev/"$D" /dev/"$D"[ps][0-9]*; do [ -c "$p" ] && f=$(fstyp -l "$p" 2>/dev/null) && echo "  on $p: $f"; done
 echo
+[ -n "$KERNEL" ] && echo "XTFS's KERNEL DRIVER IS LOADED for this test. A mistake in it can stop the whole computer:
+save your work and close what matters before you go on."
 echo "EVERYTHING ON IT WILL BE LOST. If that's meant, type:  erase $D"
 read -r yes || yes=
 [ "$yes" = "erase $D" ] || fail "nothing was changed"
@@ -47,7 +58,8 @@ read -r yes || yes=
 
 W=$(mktemp -d /var/tmp/xtfs-stick.XXXXXX) || exit 1; X=$W/x; mkdir "$X"; LOG=$W/log; : > "$LOG"
 bad=0 good=0 NAME=XTFS$(od -An -N4 -tx1 /dev/random | tr -d ' \n')
-say() { echo "$*" | tee -a "$LOG"; }
+# (On the disk at once: it's to be there after a crash.)
+say() { echo "$*" | tee -a "$LOG"; [ -z "$KERNEL" ] || fsync "$LOG"; }
 ok() { w=$1; shift; if "$@" > "$W/out" 2>&1; then good=$((good + 1)); say "ok    $w"; else bad=$((bad + 1)); say "WRONG $w"; (head -5; echo ...; tail -5) < "$W/out" | tee -a "$LOG"; fi; }
 now() { date +%s; }
 mounted() { mount -p | awk '{print $2}' | grep -qx "$X"; }
@@ -59,11 +71,30 @@ off() { # [-f]
 	i=0; while pgrep -qf "mount_xtfs.* $X\$" && [ $i -lt 120 ]; do sleep 0.5; i=$((i + 1)); done
 	! mounted && ! pgrep -qf "mount_xtfs.* $X\$"
 }
+# A crash is kept in the swap partition, for savecore to fetch; only while this runs, and only if
+# nothing was set up for it already.
+DUMP=
+dumps() {
+	[ "$(dumpon -l 2>/dev/null)" = /dev/null ] || return 0
+	d=$(swapinfo | awk 'NR > 1 && $1 ~ "^/dev/" && $1 !~ /eli$/ {print $1; exit}')
+	[ -n "$d" ] && dumpon -z "$d" 2>/dev/null && DUMP=$d
+	say "      a crash would be kept in: ${DUMP:-nothing}"
+	[ -z "$DUMP" ] || say "      (after one: sudo savecore -v /var/crash $DUMP)"
+}
+held() { vmstat -m | awk '$1 == "xtfs" { n = $2 } END { print n + 0 }'; }
+unload() {
+	kldstat -q -m xtfs || return 0
+	mounted && { say "WRONG it's mounted still, so the driver stays: restart the computer"; bad=$((bad + 1)); return 1; }
+	ok "no memory is held"  [ "$(held)" -eq 0 ]
+	ok "unload the driver"  kldunload xtfs
+}
 WR=; CP=
 finish() {
 	trap - EXIT INT TERM
 	[ -n "$WR" ] && kill $WR 2>/dev/null; [ -n "$CP" ] && kill $CP 2>/dev/null
 	mounted && { off || off -f; }
+	[ -z "$KERNEL" ] || unload
+	[ -z "$DUMP" ] || dumpon off
 	if [ $bad -eq 0 ] && [ "${whole:-no}" = yes ]; then say "=> all right: $good checks"; else say "=> NOT all right: $bad wrong, $good ok${whole:+}$([ "${whole:-no}" = yes ] || echo ', and it did not get to the end')"; bad=1; fi
 	mounted || rm -rf "$X" "$W/large" "$W/out" "$W/last" "$W/ref"
 	[ -n "${SUDO_UID:-}" ] && chown -R "$SUDO_UID" "$W"
@@ -73,11 +104,17 @@ finish() {
 trap finish EXIT; trap 'exit 1' INT TERM
 
 # ── Formatted, and used ──
-say "stick: $MODEL, $(diskinfo "/dev/$D" | cut -f3) bytes, $(uname -r)"
+say "stick: $MODEL, $(diskinfo "/dev/$D" | cut -f3) bytes, $(uname -r), by $([ -n "$KERNEL" ] && echo "the kernel's driver" || echo "the tools")"
+if [ -n "$KERNEL" ]; then
+	dumps
+	sync
+	ok "load the driver"    kldload "$TOOLS/xtfs.ko"
+	[ $bad -eq 0 ] || exit 1
+fi
 gpart show "$D" > /dev/null 2>&1 && ok "its partitions go" gpart destroy -F "$D"
 ok "format"                     "$TOOLS/newfs_xtfs" -f -L "$NAME" "/dev/$D"
 [ $bad -eq 0 ] || exit 1
-on() { "$TOOLS/mount_xtfs" "$@" "/dev/$D" "$X"; }
+on() { if [ -n "$KERNEL" ]; then mount -t xtfs "$@" "/dev/$D" "$X"; else "$TOOLS/mount_xtfs" "$@" "/dev/$D" "$X"; fi; }
 ok "mount"                      on
 [ $bad -eq 0 ] || exit 1
 mkdir "$W/ref"; cp -R /usr/share/man/man3 /usr/share/man/man4 /usr/share/zoneinfo "$W/ref/"
@@ -87,6 +124,7 @@ say "      in $(($(now) - s)) s"
 s=$(now); ok "one of 200 MB" sh -c "cp '$W/large' '$X/large' && fsync '$X/large'"; t=$(($(now) - s)); say "      in $t s, $((200 / (t ? t : 1))) MB a second"
 ok "a Korean name"              sh -c "echo 안녕 > '$X/한글 이름.txt' && [ \"\$(cat '$X/한글 이름.txt')\" = 안녕 ]"
 ok "fsx: 5,000 random steps"    "$TOOLS/fsx" -N 5000 -S 7 -q "$X/fsx"
+[ -z "$KERNEL" ] || { ok "many at once, 20 s" "$TOOLS/racetest" "$X" 20; rm -rf "$X"/d? "$X"/new*; }
 ok "unmount"                    off
 ok "fsck"                       "$TOOLS/fsck_xtfs" "/dev/$D"
 ok "mount again"                on

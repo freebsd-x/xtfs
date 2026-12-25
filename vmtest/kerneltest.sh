@@ -114,6 +114,15 @@ step "ok    40 damaged volumes, still running"
 mdconfig -d -u $J
 step "memory still held: $(used)"
 ok "unload"                      kldunload xtfs
+# The stick's test by the driver, with an image for the stick; it loads and unloads by itself.
+rm -f /xtfs.img /junk /bad /bad2
+cp /t/stick.sh /b/; truncate -s 1g /stick.img; S=$(mdconfig -a -t vnode -f /stick.img); export XTFS_PRETEND=/stick.img
+no "a stick not confirmed"       sh -c "echo no | sh /b/stick.sh -k $S"
+no "and nothing was loaded"      kldstat -q -m xtfs
+echo "erase $S" | sh /b/stick.sh -k $S > /tmp/stick.log 2>&1; r=$?
+sed 's/^/stick| /' /tmp/stick.log
+ok "the stick's test"            [ $r -eq 0 ]
+no "the driver is gone"          kldstat -q -m xtfs
 ok "nothing said by the kernel's checks" sh -c '! dmesg | grep -iE "lock order reversal|panic|kassert|leaked|not locked|duplicate lock|sleeping with|xtfs_v.*assert|memory modified"'
 dmesg | grep -iE -A12 'lock order reversal|leaked' | head -80
 touch /root/done
