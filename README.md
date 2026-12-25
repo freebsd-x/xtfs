@@ -9,8 +9,9 @@ at the last commit or the one being made, whole. Nothing has to be repaired firs
 It isn't compatible with FAT32 or exFAT: cameras, phones and TVs can't read it.
 
 **It's new.** The format (`docs/xtfs.md`) is a draft and may still change. It has been tested on
-image files, in virtual machines and, by the tools only, on one real memory card in a USB reader,
-pulled out three times while it was written to. Don't keep the only copy of anything on it.
+image files, in virtual machines and on one real memory card in a USB reader, pulled out three
+times by the tools and three by the kernel's driver while it was written to. Don't keep the only
+copy of anything on it.
 
 ## What's here
 
