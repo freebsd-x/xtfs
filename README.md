@@ -19,6 +19,7 @@ copy of anything on it.
 - `lib/`: the file system in plain C, without an operating system in it
 - `tools/`: `newfs_xtfs`, `fsck_xtfs`, and `mount_xtfs`, which mounts by FreeBSD's fusefs
 - `kernel/`: `xtfs.ko`, the driver for FreeBSD's kernel
+- `windows/`: `xtfs.exe`, which opens, checks and formats sticks on Windows, through WinFsp
 - `tests/`, `vmtest/`: the tests
 
 ## Building (FreeBSD 15, amd64)
@@ -35,6 +36,24 @@ copy of anything on it.
 
 There are no symbolic or hard links, no set-user-id bits, and names that differ only in case are
 different names.
+
+## Windows
+
+**Not yet run on Windows itself**: so far it's only tested on FreeBSD, with a stand-in for Windows
+(`sh windows/test.sh`). Don't use it on a stick whose files you have nowhere else.
+
+    sh windows/build.sh ZIG WINFSP-INC  # xtfs.exe; what the two are is told in the script
+
+    xtfs list                           # as an administrator: the disks, and which are XTFS
+    xtfs mount 1                        # disk 1 as a drive, until Ctrl+C
+    xtfs check 1
+    xtfs format 1 Stick                 # only USB sticks and memory cards; asks first
+
+If Windows offers to format an XTFS stick, say no: it would be erased. How names that Windows
+doesn't allow are shown is told in `docs/xtfs.md`, 5.
+
+Drives work through WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, which has
+to be installed: https://github.com/winfsp/winfsp. Nothing of it is in this repository.
 
 ## Testing
 

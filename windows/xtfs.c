@@ -1,0 +1,151 @@
+/* SPDX-License-Identifier: MIT
+ * xtfs: XTFS sticks on Windows. */
+#include "winfs.h"
+#include <ntsecapi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
+
+static HANDLE stop, stopped;
+
+static int usage(void) {
+    fputws(L"XTFS, the X Transfer File System, for Windows\n\n"
+           L"  xtfs list                        the disks, and what's on them\n"
+           L"  xtfs mount DISK [LETTER] [-r]    open it as a drive, until Ctrl+C; -r: only to read\n"
+           L"  xtfs check DISK [-y]             look it over; -y: put the free-space map right\n"
+           L"  xtfs format DISK [NAME]          erase it and make it an XTFS stick\n\n"
+           L"DISK: a number from the list (1), a partition of it (1:2), or an image file.\n"
+           L"Run it as an administrator. Close a drive with Ctrl+C before pulling the stick out.\n"
+           L"If Windows offers to format an XTFS stick, say no: it would be erased.\n\n"
+           L"Drives work through WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos:\n"
+           L"https://github.com/winfsp/winfsp\n", stderr);
+    return 2;
+}
+
+static int fail(const wchar_t *what, const wchar_t *why) { fwprintf(stderr, L"%ls: %ls\n", what, why); return 1; }
+static int fail_e(const wchar_t *what, int e) { fwprintf(stderr, L"%ls: %hs\n", what, xtfs_error(e)); return 1; }
+
+static BOOL WINAPI on_ctrl(DWORD kind) {
+    (void)kind;
+    SetEvent(stop);
+    WaitForSingleObject(stopped, 10000);    /* (Windows ends the program when this returns) */
+    return TRUE;
+}
+
+static void ready(wchar_t letter) { wprintf(L"It's drive %lc: now. Ctrl+C closes it.\n", letter); fflush(stdout); }
+
+static int do_list(void) {
+    static struct windisk_info i[256];
+    const unsigned n = windisk_list(i, 256);
+    if (!n) return fail(L"list", L"no disk can be read: run this as an administrator");
+    for (unsigned k = 0; k < n; ++k) {
+        wchar_t id[24], name[65] = L"";
+        if (i[k].partition) swprintf(id, 24, L"  %u:%u", i[k].disk, i[k].partition); else swprintf(id, 24, L"%u", i[k].disk);
+        if (i[k].name[0]) MultiByteToWideChar(CP_UTF8, 0, i[k].name, -1, name, 65);
+        wprintf(L"%-8ls %9llu MB  %ls%ls%ls%ls%ls\n", id, (unsigned long long)(i[k].bytes >> 20), i[k].partition ? L"" : i[k].model,
+                !i[k].partition && i[k].removable ? L" (removable)" : L"", !i[k].partition && i[k].system ? L" (Windows is on it)" : L"",
+                i[k].xtfs ? L" XTFS " : L"", name);
+    }
+    return 0;
+}
+
+static int do_mount(const wchar_t *which, wchar_t letter, int read_only) {
+    struct windisk d;
+    struct xtfs_io io;
+    struct xtfs_volinfo i;
+    xtfs_volume *v;
+    /* First only to look: nothing's shut or changed for a disk that isn't XTFS. */
+    const wchar_t *bad = windisk_open(&d, &io, which, 0, 0);
+    if (bad) return fail(which, bad);
+    int e = xtfs_mount(&io, XTFS_MOUNT_RO, &v);
+    if (!e) xtfs_abandon(v);
+    if (e || !read_only) windisk_close(&d);
+    if (e) return fail_e(which, e);
+    if (!read_only && (bad = windisk_open(&d, &io, which, 1, 0))) return fail(which, bad);
+    e = xtfs_mount(&io, read_only ? XTFS_MOUNT_RO : 0, &v);
+    if (e) { windisk_close(&d); return fail_e(which, e); }
+    xtfs_info(v, &i);
+    if (i.cut) wprintf(L"It was pulled out while being written to: the last whole state is used.\n");
+    if (i.read_only && !read_only) wprintf(L"Only to read: %hs\n", xtfs_error(i.read_only));
+    stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    stopped = CreateEventW(NULL, TRUE, FALSE, NULL);
+    SetConsoleCtrlHandler(on_ctrl, TRUE);
+    bad = winfs_serve(v, &d, letter, stop, ready);
+    if (d.gone || read_only) { xtfs_abandon(v); e = 0; } else e = xtfs_unmount(v);
+    windisk_close(&d);
+    if (bad) fail(which, bad); else if (e) fail_e(which, e); else wprintf(L"Closed. The stick can be pulled out.\n");
+    fflush(stdout);
+    SetEvent(stopped);
+    return bad || e;
+}
+
+static void say(void *c, const char *what, uint64_t id) {
+    long *n = c;
+    if (++*n <= 100) wprintf(L"  %hs (%llu)\n", what, (unsigned long long)id);
+}
+
+static int do_check(const wchar_t *which, int fix) {
+    struct windisk d;
+    struct xtfs_io io;
+    struct xtfs_volinfo i;
+    xtfs_volume *v;
+    long said = 0;
+    const wchar_t *bad = windisk_open(&d, &io, which, fix, 0);
+    if (bad) return fail(which, bad);
+    int e = xtfs_mount(&io, fix ? 0 : XTFS_MOUNT_RO, &v);
+    if (e) { windisk_close(&d); return fail_e(which, e); }
+    xtfs_info(v, &i);
+    if (i.cut) wprintf(L"It was cut off while being written to: the last whole state is used.\n");
+    int64_t n = xtfs_check(v, fix, say, &said);
+    if (n > 0 && fix) { n = xtfs_check(v, 0, NULL, NULL); if (!n) wprintf(L"Put right.\n"); }
+    e = fix ? xtfs_unmount(v) : (xtfs_abandon(v), 0);
+    windisk_close(&d);
+    if (n < 0 || e) return fail_e(which, n < 0 ? (int)n : e);
+    wprintf(L"%ls: %ls, %llu MB, %llu MB free\n", which, n ? L"NOT well" : L"well", (unsigned long long)(i.total >> 8), (unsigned long long)(i.free >> 8));
+    return n ? 8 : 0;
+}
+
+static int do_format(const wchar_t *which, const wchar_t *name) {
+    struct windisk d;
+    struct xtfs_io io;
+    struct xtfs_format f = {.mode = 0755};
+    struct xtfs_volinfo i;
+    xtfs_volume *v;
+    char label[65] = "";
+    wchar_t answer[16];
+    if (name && *name && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, -1, label, sizeof label, NULL, NULL)) return fail(name, L"that name is too long (64 bytes)");
+    const wchar_t *bad = windisk_open(&d, &io, which, 1, 1);
+    if (bad) return fail(which, bad);
+    wprintf(L"Everything on %ls will be ERASED.\nType ERASE to go on: ", d.what);
+    fflush(stdout);
+    if (!fgetws(answer, 16, stdin) || (wcscmp(answer, L"ERASE\n") && wcscmp(answer, L"ERASE\r\n"))) { windisk_close(&d); wprintf(L"Nothing was changed.\n"); return 1; }
+    if (!RtlGenRandom(f.uuid, sizeof f.uuid)) { windisk_close(&d); return fail(which, L"no random numbers"); }
+    f.uuid[6] = (uint8_t)((f.uuid[6] & 0x0f) | 0x40);
+    f.uuid[8] = (uint8_t)((f.uuid[8] & 0x3f) | 0x80);
+    f.name = label[0] ? label : NULL;
+    int e = xtfs_format(&io, &f);
+    if (!e && !(e = xtfs_mount(&io, XTFS_MOUNT_RO, &v))) { xtfs_info(v, &i); xtfs_abandon(v); }
+    windisk_close(&d);
+    if (e) return e == XTFS_ENOSPC ? fail(which, L"too small (32 MB at least)") : fail_e(which, e);
+    wprintf(L"It's XTFS now, %llu MB free. Open it with: xtfs mount %ls\n", (unsigned long long)(i.free >> 8), which);
+    return 0;
+}
+
+int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && !wcscmp(argv[1], L"list")) return do_list();
+    if (argc < 3) return usage();
+    if (!wcscmp(argv[1], L"format") && argc <= 4) return do_format(argv[2], argc == 4 ? argv[3] : NULL);
+    if (!wcscmp(argv[1], L"check") && (argc == 3 || (argc == 4 && !wcscmp(argv[3], L"-y")))) return do_check(argv[2], argc == 4);
+    if (!wcscmp(argv[1], L"mount")) {
+        wchar_t letter = 0;
+        int read_only = 0;
+        for (int k = 3; k < argc; ++k) {
+            const wchar_t c = argv[k][0] & ~0x20;
+            if (!wcscmp(argv[k], L"-r")) read_only = 1;
+            else if (c >= L'A' && c <= L'Z' && (!argv[k][1] || (argv[k][1] == L':' && !argv[k][2]))) letter = c;
+            else return usage();
+        }
+        return do_mount(argv[2], letter, read_only);
+    }
+    return usage();
+}

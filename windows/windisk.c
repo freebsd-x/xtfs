@@ -1,0 +1,238 @@
+/* SPDX-License-Identifier: MIT */
+#include "windisk.h"
+#include <winioctl.h>
+#include <ntddscsi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
+
+enum { DISKS = 32, LAYOUT = 64 << 10 };
+
+static int gone_error(DWORD e) {
+    return e == ERROR_NO_SUCH_DEVICE || e == ERROR_DEVICE_NOT_CONNECTED || e == ERROR_NOT_READY || e == ERROR_FILE_INVALID
+        || e == ERROR_NO_MEDIA_IN_DRIVE || e == ERROR_MEDIA_CHANGED || e == ERROR_DEV_NOT_EXIST || e == ERROR_BAD_UNIT;
+}
+
+static int move(struct windisk *d, uint64_t block, uint32_t count, void *p, int write) {
+    uint64_t at = d->start + block * XTFS_BLOCK, left = (uint64_t)count * XTFS_BLOCK;
+    if (block > d->bytes / XTFS_BLOCK || left > d->bytes - block * XTFS_BLOCK) return 1;        /* (never past its own end) */
+    for (uint8_t *b = p; left;) {
+        const DWORD want = left > (1 << 20) ? 1 << 20 : (DWORD)left;
+        DWORD got = 0;
+        OVERLAPPED o = {.Offset = (DWORD)at, .OffsetHigh = (DWORD)(at >> 32)};
+        const BOOL ok = write ? WriteFile(d->h, b, want, &got, &o) : ReadFile(d->h, b, want, &got, &o);
+        if (!ok || !got) { if (!ok && gone_error(GetLastError())) d->gone = 1; return 1; }
+        b += got; at += got; left -= got;
+    }
+    return 0;
+}
+static int w_read(void *c, uint64_t block, uint32_t count, void *to) { return move(c, block, count, to, 0); }
+static int w_write(void *c, uint64_t block, uint32_t count, const void *from) { return move(c, block, count, (void *)(uintptr_t)from, 1); }
+
+static int w_flush(void *c) {
+    struct windisk *d = c;
+    if (FlushFileBuffers(d->h)) return 0;
+    const DWORD e = GetLastError();
+    if (gone_error(e)) d->gone = 1;
+    /* (Not every stick knows the command. One that doesn't has no cache it tells of.) */
+    return !(d->is_device && (e == ERROR_INVALID_FUNCTION || e == ERROR_NOT_SUPPORTED));
+}
+static void *w_alloc(void *c, size_t n) { (void)c; return malloc(n); }
+static void w_release(void *c, void *p, size_t n) { (void)c; (void)n; free(p); }
+static int64_t w_now(void *c) {
+    FILETIME t;
+    (void)c;
+    GetSystemTimeAsFileTime(&t);
+    return ((int64_t)((uint64_t)t.dwHighDateTime << 32 | t.dwLowDateTime) - 116444736000000000) * 100;
+}
+
+static HANDLE open_disk(unsigned n, DWORD access) {
+    wchar_t path[40];
+    swprintf(path, 40, L"\\\\.\\PhysicalDrive%u", n);
+    return CreateFileW(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+}
+
+static int ask(HANDLE h, DWORD code, void *in, DWORD in_size, void *out, DWORD size) {
+    DWORD got;
+    return DeviceIoControl(h, code, in, in_size, out, size, &got, NULL) != 0;
+}
+
+/* The disks a volume is on. 0: it isn't known. */
+static int on_disk(HANDLE volume, unsigned disk, int *is) {
+    union { VOLUME_DISK_EXTENTS e; uint8_t room[sizeof(VOLUME_DISK_EXTENTS) + 31 * sizeof(DISK_EXTENT)]; } x;
+    *is = 0;
+    if (!ask(volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0, &x, sizeof x)) return 0;
+    const DISK_EXTENT *e = x.e.Extents;
+    for (DWORD i = 0; i < x.e.NumberOfDiskExtents && i < 32; ++i) if (e[i].DiskNumber == disk) *is = 1;
+    return 1;
+}
+
+static int is_system(unsigned disk) {
+    wchar_t dir[MAX_PATH], path[8] = L"\\\\.\\C:";
+    int is = 1;
+    if (!GetSystemWindowsDirectoryW(dir, MAX_PATH)) return 1;
+    path[4] = dir[0];
+    const HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 1;
+    if (!on_disk(h, disk, &is)) is = 1;     /* (not known: rather yes) */
+    CloseHandle(h);
+    return is;
+}
+
+static void describe(HANDLE h, unsigned n, struct windisk_info *i) {
+    union { STORAGE_DEVICE_DESCRIPTOR d; char room[1024]; } u;
+    STORAGE_PROPERTY_QUERY q = {.PropertyId = StorageDeviceProperty, .QueryType = PropertyStandardQuery};
+    memset(i, 0, sizeof *i);
+    memset(&u, 0, sizeof u);
+    i->disk = n;
+    i->system = is_system(n);
+    wcscpy(i->model, L"disk");
+    if (!ask(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, &u, sizeof u - 1)) return;
+    const STORAGE_BUS_TYPE bus = u.d.BusType;
+    i->removable = bus == BusTypeUsb || bus == BusTypeSd || bus == BusTypeMmc;
+    wchar_t *to = i->model;
+    const DWORD part[2] = {u.d.VendorIdOffset, u.d.ProductIdOffset};
+    for (int k = 0; k < 2; ++k) {
+        if (!part[k] || part[k] >= sizeof u) continue;
+        const char *s = u.room + part[k], *end = s + strnlen(s, sizeof u - part[k]);
+        while (*s == ' ') ++s;
+        while (end > s && end[-1] == ' ') --end;
+        if (s == end) continue;
+        if (to != i->model) *to++ = ' ';
+        for (; s < end && to < i->model + 90; ++s) *to++ = *s >= ' ' && *s < 127 ? (wchar_t)*s : L'?';
+        *to = 0;
+    }
+}
+
+static void peek(HANDLE h, struct windisk_info *i) {
+    struct windisk d = {.h = h, .start = i->start, .bytes = i->bytes, .is_device = 1};
+    const struct xtfs_io io = {&d, i->bytes / XTFS_BLOCK, w_read, w_write, w_flush, w_alloc, w_release, w_now};
+    xtfs_volume *v;
+    if (xtfs_mount(&io, XTFS_MOUNT_RO, &v)) return;
+    struct xtfs_volinfo x;
+    xtfs_info(v, &x);
+    memcpy(i->name, x.name, sizeof i->name);
+    i->xtfs = 1;
+    xtfs_abandon(v);
+}
+
+unsigned windisk_list(struct windisk_info *out, unsigned most) {
+    unsigned n = 0;
+    DRIVE_LAYOUT_INFORMATION_EX *l = malloc(LAYOUT);
+    for (unsigned k = 0; l && k < DISKS && n < most; ++k) {
+        const HANDLE h = open_disk(k, GENERIC_READ);
+        GET_LENGTH_INFORMATION size;
+        if (h == INVALID_HANDLE_VALUE) continue;
+        if (ask(h, IOCTL_DISK_GET_LENGTH_INFO, NULL, 0, &size, sizeof size)) {
+            struct windisk_info whole;
+            describe(h, k, &whole);
+            whole.bytes = (uint64_t)size.Length.QuadPart;
+            out[n] = whole;
+            peek(h, &out[n++]);
+            if (ask(h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, NULL, 0, l, LAYOUT))
+                for (DWORD p = 0; p < l->PartitionCount && n < most; ++p) {
+                    const PARTITION_INFORMATION_EX *e = &l->PartitionEntry[p];
+                    if (!e->PartitionNumber || e->PartitionLength.QuadPart <= 0) continue;
+                    out[n] = whole;
+                    out[n].partition = e->PartitionNumber;
+                    out[n].start = (uint64_t)e->StartingOffset.QuadPart;
+                    out[n].bytes = (uint64_t)e->PartitionLength.QuadPart;
+                    peek(h, &out[n++]);
+                }
+        }
+        CloseHandle(h);
+    }
+    free(l);
+    return n;
+}
+
+/* Windows's own volumes on the disk are shut, or it wouldn't let us write there. */
+static const wchar_t *shut(struct windisk *d, unsigned disk, uint64_t start, uint64_t bytes) {
+    wchar_t name[MAX_PATH];
+    const wchar_t *bad = NULL;
+    const HANDLE find = FindFirstVolumeW(name, MAX_PATH);
+    if (find == INVALID_HANDLE_VALUE) return L"Windows doesn't tell of its volumes";
+    do {
+        const size_t n = wcslen(name);
+        if (n && name[n - 1] == L'\\') name[n - 1] = 0;     /* (with it, it's the root directory) */
+        const HANDLE h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        union { VOLUME_DISK_EXTENTS e; uint8_t room[sizeof(VOLUME_DISK_EXTENTS) + 31 * sizeof(DISK_EXTENT)]; } x;
+        int here = 0;
+        if (ask(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0, &x, sizeof x)) {
+            const DISK_EXTENT *e = x.e.Extents;
+            for (DWORD i = 0; i < x.e.NumberOfDiskExtents && i < 32; ++i)
+                here |= e[i].DiskNumber == disk && (uint64_t)e[i].StartingOffset.QuadPart < start + bytes
+                     && (uint64_t)e[i].StartingOffset.QuadPart + (uint64_t)e[i].ExtentLength.QuadPart > start;
+        }
+        if (!here) { CloseHandle(h); continue; }
+        if (d->n_locked == 16 || !ask(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0)) {
+            CloseHandle(h);
+            bad = L"it's in use: close the programs and windows that show it, and try again";
+            break;
+        }
+        ask(h, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0);
+        d->locked[d->n_locked++] = h;
+    } while (FindNextVolumeW(find, name, MAX_PATH));
+    FindVolumeClose(find);
+    return bad;
+}
+
+void windisk_close(struct windisk *d) {
+    if (d->h && d->h != INVALID_HANDLE_VALUE) CloseHandle(d->h);
+    while (d->n_locked) CloseHandle(d->locked[--d->n_locked]);
+    d->h = NULL;
+}
+
+const wchar_t *windisk_open(struct windisk *d, struct xtfs_io *io, const wchar_t *which, int write, int for_format) {
+    wchar_t *end;
+    const wchar_t *bad = NULL;
+    const DWORD access = GENERIC_READ | (write ? GENERIC_WRITE : 0);
+    memset(d, 0, sizeof *d);
+    const unsigned long disk = wcstoul(which, &end, 10);
+    unsigned long part = 0;
+    int device = end != which;
+    if (device && *end == L':') { const wchar_t *p = end + 1; part = wcstoul(p, &end, 10); device = end != p && part > 0; }
+    device = device && !*end && which[0] >= L'0' && which[0] <= L'9';
+    if (!device) {
+        LARGE_INTEGER size;
+        if (which[0] == L'\\' && which[1] == L'\\' && (which[2] == L'.' || which[2] == L'?')) return L"a disk is given by its number (see: xtfs list)";
+        d->h = CreateFileW(which, access, write ? 0 : FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);     /* (two that write would ruin it) */
+        if (d->h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION ? L"in use by another program" : L"it can't be opened";
+        if (!GetFileSizeEx(d->h, &size)) { windisk_close(d); return L"not a file with a size"; }
+        d->bytes = (uint64_t)size.QuadPart;
+        swprintf(d->what, 128, L"the image %.100ls", which);
+    } else {
+        if (disk >= DISKS) return L"no such disk";
+        d->h = open_disk((unsigned)disk, access);
+        if (d->h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_ACCESS_DENIED ? L"run this as an administrator" : L"no such disk";
+        d->is_device = 1;
+        struct windisk_info i;
+        DISK_GEOMETRY_EX g;
+        GET_LENGTH_INFORMATION size;
+        describe(d->h, (unsigned)disk, &i);
+        if (!ask(d->h, IOCTL_DISK_GET_LENGTH_INFO, NULL, 0, &size, sizeof size) || !ask(d->h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, NULL, 0, &g, sizeof g))
+            bad = L"it doesn't tell its size (is there a card in it?)";
+        else if (!g.Geometry.BytesPerSector || XTFS_BLOCK % g.Geometry.BytesPerSector) bad = L"its sectors are too large";
+        else if (write && i.system) bad = L"Windows is on that disk";
+        else if (for_format && !i.removable) bad = L"only a USB stick or a memory card is formatted";
+        else if (!part) d->bytes = (uint64_t)size.Length.QuadPart;
+        else {
+            DRIVE_LAYOUT_INFORMATION_EX *l = malloc(LAYOUT);
+            if (l && ask(d->h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, NULL, 0, l, LAYOUT))
+                for (DWORD p = 0; p < l->PartitionCount; ++p)
+                    if (l->PartitionEntry[p].PartitionNumber == part) {
+                        d->start = (uint64_t)l->PartitionEntry[p].StartingOffset.QuadPart;
+                        d->bytes = (uint64_t)l->PartitionEntry[p].PartitionLength.QuadPart;
+                    }
+            free(l);
+            if (!d->bytes || d->start + d->bytes > (uint64_t)size.Length.QuadPart) bad = L"no such partition";
+        }
+        if (!bad && write) bad = shut(d, (unsigned)disk, d->start, d->bytes);
+        if (part) swprintf(d->what, 128, L"partition %lu of disk %lu, %ls, %llu MB", part, disk, i.model, (unsigned long long)(d->bytes >> 20));
+        else swprintf(d->what, 128, L"all of disk %lu, %ls, %llu MB", disk, i.model, (unsigned long long)(d->bytes >> 20));
+    }
+    if (bad) { windisk_close(d); return bad; }
+    *io = (struct xtfs_io){d, d->bytes / XTFS_BLOCK, w_read, w_write, w_flush, w_alloc, w_release, w_now};
+    return NULL;
+}

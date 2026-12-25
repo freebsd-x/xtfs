@@ -128,6 +128,12 @@ Entries are in no order. A directory has no gaps, and at least one block.
 are the same only if every byte is: `A.txt` and `a.txt` are different files. Programs that write
 names should write them composed (NFC), as macOS otherwise wouldn't.
 
+Where the system is less free with names, they're shown otherwise and stay as they are here:
+- `" * : < > ? \ |`, the characters 1 to 31, and a space or dot at the end: as U+F000 + the
+  character (as Cygwin and WSL do), and a name made with those is written with the real ones.
+- Of names that differ only in case, where any case finds a file: the one with the lowest id as it
+  is, the others as `name {id}.ext`, the id in hexadecimal.
+
 There are no hard links: every id is in one entry. Programs shouldn't make directories more than
 256 deep; moving one into another can still go past that, so nothing may rely on it.
 
@@ -225,8 +231,6 @@ write for every change. A feature bit can add it later.
 
 ## 10. Open
 
-- Names that differ only in case, on Windows and macOS: which one is shown?
-- Characters Windows doesn't allow in names (`: ? * " < > |` and `\`).
 - Whether 5 seconds is right for sticks that write slowly.
 
 ## 11. The model
