@@ -43,6 +43,7 @@ different names.
 (`sh windows/test.sh`). Don't use it on a stick whose files you have nowhere else.
 
     sh windows/build.sh ZIG WINFSP-INC  # xtfs.exe; what the two are is told in the script
+                                        # windows/TEST.md: a first try, step by step
 
     xtfs list                           # as an administrator: the disks, and which are XTFS
     xtfs mount 1                        # disk 1 as a drive, until Ctrl+C
