@@ -29,4 +29,12 @@ unsigned windisk_list(struct windisk_info *out, unsigned most);
  * 0, or a message to show. `for_format`: only a removable one, and never the system's. */
 const wchar_t *windisk_open(struct windisk *d, struct xtfs_io *io, const wchar_t *which, int write, int for_format);
 void windisk_close(struct windisk *d);
+/* What went wrong, with Windows's own number for it (looked up, it says more). When the
+ * number says an administrator is needed and this window isn't one's: how to open one. */
+const wchar_t *windisk_why(const wchar_t *what, unsigned long error);
+/* The same for a refusal of WinFsp's (an NTSTATUS). */
+const wchar_t *windisk_refused(const wchar_t *what, long status);
+/* Explorer's open windows and its list of drives learn of a drive that came (`there`) or went:
+ * they hear of real disks from Windows; of one started by an administrator's window, not always. */
+void windisk_tell(wchar_t letter, int there);
 #endif

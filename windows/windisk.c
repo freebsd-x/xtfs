@@ -2,11 +2,52 @@
 #include "windisk.h"
 #include <winioctl.h>
 #include <ntddscsi.h>
+#include <shlobj.h>
+#include <dbt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
 
 enum { DISKS = 32, LAYOUT = 64 << 10 };
+
+static int elevated(void) {
+    HANDLE token;
+    TOKEN_ELEVATION is = {0};
+    DWORD got;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
+    if (!GetTokenInformation(token, TokenElevation, &is, sizeof is, &got)) is.TokenIsElevated = 0;
+    CloseHandle(token);
+    return is.TokenIsElevated != 0;
+}
+
+const wchar_t *windisk_why(const wchar_t *what, unsigned long error) {
+    static wchar_t said[200];
+    if (error == ERROR_ACCESS_DENIED && !elevated())
+        return L"this window isn't an administrator's. Right-click Command Prompt (or PowerShell), choose "
+               L"\"Run as administrator\", and try again in that window (Windows error 5)";
+    swprintf(said, 200, L"%ls (Windows error %lu)", what, error);
+    return said;
+}
+
+const wchar_t *windisk_refused(const wchar_t *what, long status) {
+    static wchar_t said[200];
+    if ((unsigned long)status == 0xC0000022ul /* STATUS_ACCESS_DENIED */) return windisk_why(what, ERROR_ACCESS_DENIED);
+    swprintf(said, 200, L"%ls (WinFsp status 0x%08lX)", what, (unsigned long)status);
+    return said;
+}
+
+void windisk_tell(wchar_t letter, int there) {
+    wchar_t root[] = L"X:\\";
+    DEV_BROADCAST_VOLUME b;
+    DWORD_PTR answer;
+    root[0] = letter;
+    memset(&b, 0, sizeof b);
+    b.dbcv_size = sizeof b;
+    b.dbcv_devicetype = DBT_DEVTYP_VOLUME;
+    b.dbcv_unitmask = 1ul << (letter - L'A');
+    SHChangeNotify(there ? SHCNE_DRIVEADD : SHCNE_DRIVEREMOVED, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, root, NULL);
+    SendMessageTimeoutW(HWND_BROADCAST, WM_DEVICECHANGE, there ? DBT_DEVICEARRIVAL : DBT_DEVICEREMOVECOMPLETE, (LPARAM)&b, SMTO_ABORTIFHUNG, 1000, &answer);
+}
 
 static int gone_error(DWORD e) {
     return e == ERROR_NO_SUCH_DEVICE || e == ERROR_DEVICE_NOT_CONNECTED || e == ERROR_NOT_READY || e == ERROR_FILE_INVALID
@@ -151,7 +192,7 @@ static const wchar_t *shut(struct windisk *d, unsigned disk, uint64_t start, uin
     wchar_t name[MAX_PATH];
     const wchar_t *bad = NULL;
     const HANDLE find = FindFirstVolumeW(name, MAX_PATH);
-    if (find == INVALID_HANDLE_VALUE) return L"Windows doesn't tell of its volumes";
+    if (find == INVALID_HANDLE_VALUE) return windisk_why(L"Windows doesn't tell of its volumes", GetLastError());
     do {
         const size_t n = wcslen(name);
         if (n && name[n - 1] == L'\\') name[n - 1] = 0;     /* (with it, it's the root directory) */
@@ -198,14 +239,20 @@ const wchar_t *windisk_open(struct windisk *d, struct xtfs_io *io, const wchar_t
         LARGE_INTEGER size;
         if (which[0] == L'\\' && which[1] == L'\\' && (which[2] == L'.' || which[2] == L'?')) return L"a disk is given by its number (see: xtfs list)";
         d->h = CreateFileW(which, access, write ? 0 : FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);     /* (two that write would ruin it) */
-        if (d->h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION ? L"in use by another program" : L"it can't be opened";
+        if (d->h == INVALID_HANDLE_VALUE) {
+            const DWORD e = GetLastError();
+            return e == ERROR_SHARING_VIOLATION ? L"in use by another program" : e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? L"no such file" : windisk_why(L"it can't be opened", e);
+        }
         if (!GetFileSizeEx(d->h, &size)) { windisk_close(d); return L"not a file with a size"; }
         d->bytes = (uint64_t)size.QuadPart;
         swprintf(d->what, 128, L"the image %.100ls", which);
     } else {
         if (disk >= DISKS) return L"no such disk";
         d->h = open_disk((unsigned)disk, access);
-        if (d->h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_ACCESS_DENIED ? L"run this as an administrator" : L"no such disk";
+        if (d->h == INVALID_HANDLE_VALUE) {
+            const DWORD e = GetLastError();
+            return e == ERROR_FILE_NOT_FOUND ? L"no such disk (see: xtfs list)" : windisk_why(L"the disk can't be opened", e);
+        }
         d->is_device = 1;
         struct windisk_info i;
         DISK_GEOMETRY_EX g;

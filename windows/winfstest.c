@@ -28,6 +28,11 @@ wchar_t *t_cpy(wchar_t *to, const wchar_t *s) { memcpy(to, s, (t_len(s) + 1) * 2
 wchar_t *t_cat(wchar_t *to, const wchar_t *s) { t_cpy(to + t_len(to), s); return to; }
 LPWSTR CharUpperW(LPWSTR c) { const uintptr_t x = (uintptr_t)c; return (LPWSTR)(x >= 0xE0 && x <= 0xFE && x != 0xF7 ? x - 32 : x); }
 int MultiByteToWideChar(unsigned cp, DWORD f, const char *s, int len, wchar_t *to, int room) { (void)cp; (void)f; (void)len; int n = 0; do { if (n == room) return 0; to[n] = (uint8_t)s[n]; } while (s[n++]); return n; }
+int WideCharToMultiByte(unsigned cp, DWORD f, const wchar_t *s, int len, char *to, int room, const char *d, BOOL *u) { (void)cp; (void)f; (void)len; (void)d; (void)u; int n = 0; do { if (n == room || s[n] > 127) return 0; to[n] = (char)s[n]; } while (s[n++]); return n; }
+static int told;                            /* drives Explorer was told of, less those it was told went */
+void windisk_tell(wchar_t letter, int there) { told += letter == 'F' ? (there ? 1 : -1) : 100; }
+const wchar_t *windisk_why(const wchar_t *what, unsigned long e) { (void)e; return what; }
+const wchar_t *windisk_refused(const wchar_t *what, long s) { (void)s; return what; }
 ULONGLONG GetTickCount64(void) { static ULONGLONG t = 1; return t += 100; }
 DWORD GetLogicalDrives(void) { return 1u << 2 | 1u << 3; }                     /* C, D */
 LONG RegGetValueW(HANDLE k, const wchar_t *a, const wchar_t *b, DWORD f, DWORD *t, void *to, DWORD *n) { (void)k; (void)a; (void)b; (void)f; (void)t; (void)n; t_cpy(to, L"C:\\F\\"); return 0; }
@@ -210,6 +215,22 @@ static void script(void) {
     if (again) { compare(); CHECK(id_of(L"\\KEEP\\me.txt")); return; }
     CALL(r, GetVolumeInfo(&fs, &v));
     CHECK(!r && v.TotalSize == (uint64_t)BLOCKS * 4096 && v.VolumeLabelLength == 10 && !memcmp(v.VolumeLabel, L"Stick", 10));
+    CHECK(told == 1);                       /* (the drive, to Explorer) */
+    {                                       /* renamed, as in Explorer; too long a name isn't taken; and back */
+        wchar_t fresh[] = L"Photos", none[] = L"", back[] = L"Stick", long_one[80];
+        for (int i = 0; i < 79; ++i) long_one[i] = 'x';
+        long_one[79] = 0;
+        CALL(r, SetVolumeLabel(&fs, fresh, &v));
+        CHECK(!r && v.VolumeLabelLength == 12 && !memcmp(v.VolumeLabel, L"Photos", 12));
+        CALL(r, SetVolumeLabel(&fs, long_one, &v));
+        CHECK(r != 0);
+        CALL(r, GetVolumeInfo(&fs, &v));
+        CHECK(!r && v.VolumeLabelLength == 12);
+        CALL(r, SetVolumeLabel(&fs, none, &v));
+        CHECK(!r && v.VolumeLabelLength == 0);
+        CALL(r, SetVolumeLabel(&fs, back, &v));
+        CHECK(!r && v.VolumeLabelLength == 10);
+    }
 
     CHECK(id_of(L"\\") != 0 && is(norm, L"\\"));
     CHECK(!mk(L"\\Keep", 1) && !mk(L"\\Keep\\Me.txt", 0));
@@ -304,6 +325,7 @@ int main(int argc, char **argv) {
     CHECK(!xtfs_mount(&io, 0, &v));
     CHECK(winfs_serve(v, &d, 0, NULL, ready) != NULL);
     xtfs_abandon(v);
+    CHECK(told == 0);                       /* (every drive that came went) */
     for (int i = 0; i < 300; ++i) if (f[i].there) gone(&f[i]);
     free(disk);
     printf("%s: %d checks, %d wrong\n", bad ? "WRONG" : "ok", done, bad);

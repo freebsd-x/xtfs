@@ -50,6 +50,9 @@ typedef int CRITICAL_SECTION;
 #define RRF_RT_REG_SZ 2
 #define LOAD_WITH_ALTERED_SEARCH_PATH 8
 LPWSTR CharUpperW(LPWSTR c);
+#define WC_ERR_INVALID_CHARS 0x80u
+#define ERROR_ACCESS_DENIED 5u
+int WideCharToMultiByte(unsigned cp, DWORD flags, const wchar_t *s, int len, char *to, int room, const char *d, BOOL *used);
 int MultiByteToWideChar(unsigned cp, DWORD flags, const char *s, int len, wchar_t *to, int room);
 ULONGLONG GetTickCount64(void);
 DWORD GetLogicalDrives(void);

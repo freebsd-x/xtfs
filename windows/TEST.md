@@ -39,8 +39,8 @@ You need: a 64-bit PC with Windows 10 or 11, `xtfs.exe`, and for part B a USB st
 7. Window 2. Copy real files, and compare every one:
 
        robocopy C:\Windows\Media X:\Media /E /COPY:DT /DCOPY:T /R:0 /NFL /NDL
-       $a = Get-ChildItem C:\Windows\Media -Recurse -File | Get-FileHash | ForEach-Object Hash | Sort-Object
-       $b = Get-ChildItem X:\Media -Recurse -File | Get-FileHash | ForEach-Object Hash | Sort-Object
+       $a = Get-ChildItem C:\Windows\Media -Recurse -File -Force | Get-FileHash | ForEach-Object Hash | Sort-Object
+       $b = Get-ChildItem X:\Media -Recurse -File -Force | Get-FileHash | ForEach-Object Hash | Sort-Object
        "files: $($a.Count) and $($b.Count), different: $(@(Compare-Object $a $b).Count)"
 
    *Right:* the two numbers are the same, and different: 0.

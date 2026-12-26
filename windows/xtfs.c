@@ -13,7 +13,8 @@ static int usage(void) {
            L"  xtfs list                        the disks, and what's on them\n"
            L"  xtfs mount DISK [LETTER] [-r]    open it as a drive, until Ctrl+C; -r: only to read\n"
            L"  xtfs check DISK [-y]             look it over; -y: put the free-space map right\n"
-           L"  xtfs format DISK [NAME]          erase it and make it an XTFS stick\n\n"
+           L"  xtfs format DISK [NAME]          erase it and make it an XTFS stick\n"
+           L"  xtfs name DISK [NAME]            its name; with NAME: a new one (\"\": none)\n\n"
            L"DISK: a number from the list (1), a partition of it (1:2), or an image file.\n"
            L"Run it as an administrator. Close a drive with Ctrl+C before pulling the stick out.\n"
            L"If Windows offers to format an XTFS stick, say no: it would be erased.\n\n"
@@ -37,7 +38,7 @@ static void ready(wchar_t letter) { wprintf(L"It's drive %lc: now. Ctrl+C closes
 static int do_list(void) {
     static struct windisk_info i[256];
     const unsigned n = windisk_list(i, 256);
-    if (!n) return fail(L"list", L"no disk can be read: run this as an administrator");
+    if (!n) return fail(L"list", windisk_why(L"no disk can be read", ERROR_ACCESS_DENIED));
     for (unsigned k = 0; k < n; ++k) {
         wchar_t id[24], name[65] = L"";
         if (i[k].partition) swprintf(id, 24, L"  %u:%u", i[k].disk, i[k].partition); else swprintf(id, 24, L"%u", i[k].disk);
@@ -105,6 +106,32 @@ static int do_check(const wchar_t *which, int fix) {
     return n ? 8 : 0;
 }
 
+static int do_name(const wchar_t *which, const wchar_t *name) {
+    struct windisk d;
+    struct xtfs_io io;
+    struct xtfs_volinfo i;
+    xtfs_volume *v;
+    char label[65] = "";
+    wchar_t shown[65] = L"";
+    if (name && *name && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, -1, label, sizeof label, NULL, NULL)) return fail(name, L"that name is too long (64 bytes)");
+    const wchar_t *bad = windisk_open(&d, &io, which, name != NULL, 0);
+    if (bad) return fail(which, bad);
+    int e = xtfs_mount(&io, name ? 0 : XTFS_MOUNT_RO, &v);
+    if (e) { windisk_close(&d); return fail_e(which, e); }
+    if (name) {
+        e = xtfs_set_name(v, label);
+        if (e) xtfs_abandon(v); else e = xtfs_unmount(v);
+    } else {
+        xtfs_info(v, &i);
+        xtfs_abandon(v);
+        if (i.name[0]) MultiByteToWideChar(CP_UTF8, 0, i.name, -1, shown, 65);
+        wprintf(L"%ls\n", shown);
+    }
+    windisk_close(&d);
+    if (e) return e == XTFS_ENAME ? fail(name, L"a name is 64 bytes of text at most") : fail_e(which, e);
+    return 0;
+}
+
 static int do_format(const wchar_t *which, const wchar_t *name) {
     struct windisk d;
     struct xtfs_io io;
@@ -135,6 +162,7 @@ int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && !wcscmp(argv[1], L"list")) return do_list();
     if (argc < 3) return usage();
     if (!wcscmp(argv[1], L"format") && argc <= 4) return do_format(argv[2], argc == 4 ? argv[3] : NULL);
+    if (!wcscmp(argv[1], L"name") && argc <= 4) return do_name(argv[2], argc == 4 ? argv[3] : NULL);
     if (!wcscmp(argv[1], L"check") && (argc == 3 || (argc == 4 && !wcscmp(argv[3], L"-y")))) return do_check(argv[2], argc == 4);
     if (!wcscmp(argv[1], L"mount")) {
         wchar_t letter = 0;

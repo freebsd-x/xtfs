@@ -17,7 +17,7 @@ copy of anything on it.
 
 - `docs/xtfs.md`: the format, byte by byte, and how a commit is ordered
 - `lib/`: the file system in plain C, without an operating system in it
-- `tools/`: `newfs_xtfs`, `fsck_xtfs`, and `mount_xtfs`, which mounts by FreeBSD's fusefs
+- `tools/`: `newfs_xtfs`, `fsck_xtfs`, `label_xtfs` (the volume's name, shown or changed), and `mount_xtfs`, which mounts by FreeBSD's fusefs
 - `kernel/`: `xtfs.ko`, the driver for FreeBSD's kernel
 - `windows/`: `xtfs.exe`, which opens, checks and formats sticks on Windows, through WinFsp
 - `tests/`, `vmtest/`: the tests

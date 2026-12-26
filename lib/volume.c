@@ -265,6 +265,19 @@ int xtfs_unmount(xtfs_volume *v) {
 
 int xtfs_dirty(const xtfs_volume *v) { return v->changed; }
 
+int xtfs_set_name(xtfs_volume *v, const char *name) {
+    const size_t n = name ? strlen(name) : 0;
+    const int e = xtfs_writable(v);
+    if (e) return e;
+    if (n > 64 || !utf8_ok((const uint8_t *)name, n)) return XTFS_ENAME;
+    for (size_t i = 0; i < n; ++i)
+        if ((uint8_t)name[i] < 0x20 || name[i] == 0x7f) return XTFS_ENAME;      /* (a line of text, to show) */
+    memset(v->name, 0, sizeof v->name);
+    if (n) memcpy(v->name, name, n);
+    v->changed = true;
+    return 0;
+}
+
 void xtfs_info(const xtfs_volume *v, struct xtfs_volinfo *out) {
     memset(out, 0, sizeof *out);
     out->total = v->total;

@@ -89,6 +89,9 @@ void xtfs_abandon(xtfs_volume *v);
 int xtfs_commit(xtfs_volume *v);
 int xtfs_dirty(const xtfs_volume *v);
 void xtfs_info(const xtfs_volume *v, struct xtfs_volinfo *out);
+/* The volume's name from now on: 64 bytes of UTF-8 at most; NULL or "": none. On the device
+ * at the next commit. */
+int xtfs_set_name(xtfs_volume *v, const char *name);
 
 /* Nodes: a file or directory in use. Each call that gives one gives a reference: xtfs_put it. A
  * file removed while in use can be read and written until the last is put. */

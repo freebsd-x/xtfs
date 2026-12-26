@@ -196,6 +196,18 @@ static void normalized(FSP_FSCTL_FILE_INFO *info, struct fs *s, const wchar_t *p
 
 /* ── What WinFsp asks ── */
 
+static NTSTATUS f_volume(FSP_FILE_SYSTEM *f, FSP_FSCTL_VOLUME_INFO *o);
+
+/* The drive renamed in Explorer (or with `label`): the volume's name. */
+static NTSTATUS f_label(FSP_FILE_SYSTEM *f, PWSTR label, FSP_FSCTL_VOLUME_INFO *o) {
+    char name[65] = "";
+    if (label && *label && !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, label, -1, name, sizeof name, NULL, NULL))
+        return (NTSTATUS)0xC0000086;        /* STATUS_INVALID_VOLUME_LABEL: too long, or not text */
+    const int e = xtfs_set_name(FS(f)->v, name);
+    if (e) return e == XTFS_ENAME ? (NTSTATUS)0xC0000086 : status_of(e);
+    return f_volume(f, o);
+}
+
 static NTSTATUS f_volume(FSP_FILE_SYSTEM *f, FSP_FSCTL_VOLUME_INFO *o) {
     struct xtfs_volinfo i;
     xtfs_info(FS(f)->v, &i);
@@ -454,7 +466,7 @@ static NTSTATUS f_list(FSP_FILE_SYSTEM *f, PVOID c, PWSTR pattern, PWSTR marker,
 }
 
 static const FSP_FILE_SYSTEM_INTERFACE calls = {
-    .GetVolumeInfo = f_volume, .GetSecurityByName = f_by_name, .Create = f_create, .Open = f_open, .Overwrite = f_overwrite,
+    .GetVolumeInfo = f_volume, .SetVolumeLabel = f_label, .GetSecurityByName = f_by_name, .Create = f_create, .Open = f_open, .Overwrite = f_overwrite,
     .Cleanup = f_cleanup, .Close = f_close, .Read = f_read, .Write = f_write, .Flush = f_flush, .GetFileInfo = f_info,
     .SetBasicInfo = f_basic, .SetFileSize = f_size, .CanDelete = f_can_delete, .Rename = f_rename, .GetSecurity = f_security,
     .ReadDirectory = f_list,
@@ -503,7 +515,8 @@ const wchar_t *winfs_serve(xtfs_volume *v, struct windisk *d, wchar_t letter, HA
     p.PostCleanupWhenModifiedOnly = 1;
     p.UmFileContextIsUserContext2 = 1;
     wcscpy(p.FileSystemName, L"XTFS");
-    if (!NT_SUCCESS(FspFileSystemCreate(L"" FSP_FSCTL_DISK_DEVICE_NAME, &p, &calls, &f))) return L"WinFsp didn't start";
+    NTSTATUS status = FspFileSystemCreate(L"" FSP_FSCTL_DISK_DEVICE_NAME, &p, &calls, &f);
+    if (!NT_SUCCESS(status)) return windisk_refused(L"WinFsp didn't start", status);
     f->UserContext = &s;
     FspFileSystemSetOperationGuard(f, enter, leave);
     /* By the mount manager, so that every window sees it, not only an administrator's. */
@@ -511,11 +524,14 @@ const wchar_t *winfs_serve(xtfs_volume *v, struct windisk *d, wchar_t letter, HA
     for (wchar_t c = letter ? letter : L'D'; c <= L'Z' && !bad; ++c) {
         wchar_t where[] = L"\\\\.\\X:";
         where[4] = c;
-        if (!(taken >> (c - L'A') & 1) && NT_SUCCESS(FspFileSystemSetMountPoint(f, where))) { letter = c; break; }
-        if (letter || c == L'Z') bad = L"that drive letter can't be had";
+        status = taken >> (c - L'A') & 1 ? (NTSTATUS)0xC0000035 /* STATUS_OBJECT_NAME_COLLISION: in use */ : FspFileSystemSetMountPoint(f, where);
+        if (NT_SUCCESS(status)) { letter = c; break; }
+        if (letter) bad = taken >> (c - L'A') & 1 ? L"that drive letter is in use" : windisk_refused(L"that drive letter can't be had", status);
+        else if (c == L'Z') bad = windisk_refused(L"no drive letter can be had", status);
     }
-    if (!bad && !NT_SUCCESS(FspFileSystemStartDispatcher(f, 0))) bad = L"WinFsp didn't start";
+    if (!bad && !NT_SUCCESS(status = FspFileSystemStartDispatcher(f, 0))) bad = windisk_refused(L"WinFsp didn't start", status);
     if (!bad) {
+        windisk_tell(letter, 1);
         ready(letter);
         while (WaitForSingleObject(stop, 500) == WAIT_TIMEOUT && !d->gone) {
             EnterCriticalSection(&s.lock);
@@ -523,6 +539,7 @@ const wchar_t *winfs_serve(xtfs_volume *v, struct windisk *d, wchar_t letter, HA
             LeaveCriticalSection(&s.lock);
         }
         FspFileSystemStopDispatcher(f);
+        windisk_tell(letter, 0);
         if (d->gone) bad = L"it was pulled out: what was written in the last seconds may be missing";
     }
     while (s.opened) closed(s.opened);      /* (those that were still open) */

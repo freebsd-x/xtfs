@@ -14,7 +14,17 @@ cc $S -o "$B/hardtest" "$T/hardtest.c" $L
 "$B/hardtest" memory 8
 "$B/hardtest" harm 5
 "$B/newfs_xtfs" -s 128m -L Stick "$B/test.img"
+[ "$("$B/label_xtfs" "$B/test.img")" = Stick ]
+"$B/label_xtfs" "$B/test.img" "사진 2026"
+[ "$("$B/label_xtfs" "$B/test.img")" = "사진 2026" ]
+! "$B/label_xtfs" "$B/test.img" "$(printf '%065d' 0)" 2> /dev/null
+! "$B/label_xtfs" "$B/test.img" "$(printf 'two\nlines')" 2> /dev/null
+[ "$("$B/label_xtfs" "$B/test.img")" = "사진 2026" ]
+"$B/label_xtfs" "$B/test.img" ""
+[ -z "$("$B/label_xtfs" "$B/test.img")" ]
 "$B/servetest" "$B/test.img"
+"$B/label_xtfs" "$B/test.img" "Full"
+[ "$("$B/label_xtfs" "$B/test.img")" = Full ]
 "$B/fsck_xtfs" "$B/test.img"
 rm -f "$B/test.img"
 echo "all right"
