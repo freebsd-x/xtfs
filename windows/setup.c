@@ -34,7 +34,7 @@ static wchar_t dir[MAX_PATH];               /* ...\Program Files\XTFS */
 static wchar_t said[600];
 
 static void show(const wchar_t *text, UINT kind) { if (!quiet) MessageBoxW(NULL, text, L"XTFS", MB_OK | kind | MB_SETFOREGROUND); }
-static const wchar_t *why(const wchar_t *what, DWORD e) { swprintf(said, 600, L"%ls (Windows error %lu).\n\nNothing else was changed after this.", what, e); return said; }
+static const wchar_t *why(const wchar_t *what, DWORD e) { swprintf(said, 600, T(L"%ls (Windows error %lu).\n\nNothing else was changed after this.", L"%ls (Windows 오류 %lu).\n\n이 뒤로는 아무것도 바꾸지 않았습니다."), what, e); return said; }
 
 static int elevated(void) {
     HANDLE token;
@@ -55,13 +55,13 @@ static const wchar_t *put(const wchar_t *name, const unsigned char *from, const 
     const HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         const DWORD e = GetLastError();
-        swprintf(said, 600, L"%ls can't be written (Windows error %lu).%ls", path, e, e == ERROR_SHARING_VIOLATION ? L"\n\nIt's in use: close the windows where xtfs runs, and start this again." : L"");
+        swprintf(said, 600, T(L"%ls can't be written (Windows error %lu).%ls", L"%ls 파일을 쓸 수 없습니다 (Windows 오류 %lu).%ls"), path, e, e == ERROR_SHARING_VIOLATION ? T(L"\n\nIt's in use: close the windows where xtfs runs, and start this again.", L"\n\n사용 중입니다. xtfs가 실행 중인 창을 닫고 다시 시작하세요.") : L"");
         return said;
     }
     const BOOL ok = WriteFile(h, from, (DWORD)(end - from), &done, NULL) && done == (DWORD)(end - from);
     const DWORD e = GetLastError();
     CloseHandle(h);
-    return ok ? NULL : why(L"A file couldn't be written whole", e);
+    return ok ? NULL : why(T(L"A file couldn't be written whole", L"파일을 끝까지 쓰지 못했습니다"), e);
 }
 
 /* Runs it and waits. Its exit code, or (DWORD)-1 with GetLastError. */
@@ -92,18 +92,20 @@ static const wchar_t *winfsp(int *restart) {
     const wchar_t *bad = put(L"winfsp.msi", c_msi, c_msi_end);       /* (in our folder: nobody else can change it before it runs) */
     if (bad) return bad;
     path_of(msi, L"winfsp.msi");
-    if (!GetSystemDirectoryW(exe, MAX_PATH)) return why(L"Windows doesn't say where it is", GetLastError());
+    if (!GetSystemDirectoryW(exe, MAX_PATH)) return why(T(L"Windows doesn't say where it is", L"Windows 폴더의 위치를 알 수 없습니다"), GetLastError());
     wcscat(exe, L"\\msiexec.exe");
     swprintf(line, 2 * MAX_PATH + 80, L"msiexec.exe /i \"%ls\" /qn /norestart", msi);
     const DWORD code = run(exe, line, 0);
     DeleteFileW(msi);
     if (code == ERROR_SUCCESS_REBOOT_REQUIRED || code == ERROR_SUCCESS_REBOOT_INITIATED) *restart = 1;
     else if (code) {
-        swprintf(said, 600, L"WinFsp, which XTFS needs for its drives, couldn't be installed (its installer said %lu).\n\n"
-                 L"You can install it yourself from https://winfsp.dev and start this again.", code);
+        swprintf(said, 600, T(L"WinFsp, which XTFS needs for its drives, couldn't be installed (its installer said %lu).\n\n"
+                   L"You can install it yourself from https://winfsp.dev and start this again.",
+                   L"XTFS 드라이브에 필요한 WinFsp를 설치하지 못했습니다 (설치 프로그램의 응답: %lu).\n\n"
+                   L"https://winfsp.dev 에서 직접 설치한 뒤 다시 시작할 수 있습니다."), code);
         return said;
     }
-    return winfsp_there() ? NULL : L"WinFsp's installer said it went well, but WinFsp isn't there.";
+    return winfsp_there() ? NULL : T(L"WinFsp's installer said it went well, but WinFsp isn't there.", L"WinFsp 설치 프로그램은 잘 끝났다고 했지만 WinFsp가 없습니다.");
 }
 
 /* The icon's program of whoever is signed in is asked to leave (its file is to be written or removed). */
@@ -121,14 +123,14 @@ static const wchar_t *stop_service(int gone) {
     SERVICE_STATUS s;
     const wchar_t *bad = NULL;
     const SC_HANDLE m = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-    if (!m) return why(L"Windows's list of services can't be opened", GetLastError());
+    if (!m) return why(T(L"Windows's list of services can't be opened", L"Windows의 서비스 목록을 열 수 없습니다"), GetLastError());
     const SC_HANDLE sv = OpenServiceW(m, XTFS_SERVICE, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
     memset(&s, 0, sizeof s);
     if (sv) {
         ControlService(sv, SERVICE_CONTROL_STOP, &s);
         for (int turn = 0; turn < 400 && QueryServiceStatus(sv, &s) && s.dwCurrentState != SERVICE_STOPPED; ++turn) Sleep(100);
-        if (s.dwCurrentState != SERVICE_STOPPED) bad = L"XTFS's service didn't stop: a drive of it is busy. Close the programs that use the stick, and start this again.";
-        else if (gone && !DeleteService(sv) && GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE) bad = why(L"The service couldn't be removed", GetLastError());
+        if (s.dwCurrentState != SERVICE_STOPPED) bad = T(L"XTFS's service didn't stop: a drive of it is busy. Close the programs that use the stick, and start this again.", L"XTFS 서비스가 멈추지 않았습니다. 드라이브가 사용 중입니다. USB 메모리를 쓰는 프로그램을 닫고 다시 시작하세요.");
+        else if (gone && !DeleteService(sv) && GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE) bad = why(T(L"The service couldn't be removed", L"서비스를 제거하지 못했습니다"), GetLastError());
         CloseServiceHandle(sv);
     }
     CloseServiceHandle(m);
@@ -137,25 +139,25 @@ static const wchar_t *stop_service(int gone) {
 
 static const wchar_t *start_service(void) {
     wchar_t exe[MAX_PATH + 32], line[MAX_PATH + 48];
-    SERVICE_DESCRIPTIONW text = {L"Opens USB sticks and memory cards with XTFS (the X Transfer File System) on them as drives when they're plugged in."};
+    SERVICE_DESCRIPTIONW text = {T(L"Opens USB sticks and memory cards with XTFS (the X Transfer File System) on them as drives when they're plugged in.", L"XTFS(X Transfer File System)로 된 USB 메모리와 메모리 카드를 꽂으면 드라이브로 엽니다.")};
     PSECURITY_DESCRIPTOR rights = NULL;
     const wchar_t *bad = NULL;
     path_of(exe, L"xtfs.exe");
     swprintf(line, MAX_PATH + 48, L"\"%ls\" service", exe);
     const SC_HANDLE m = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-    if (!m) return why(L"Windows's list of services can't be opened", GetLastError());
+    if (!m) return why(T(L"Windows's list of services can't be opened", L"Windows의 서비스 목록을 열 수 없습니다"), GetLastError());
     SC_HANDLE sv = OpenServiceW(m, XTFS_SERVICE, SERVICE_ALL_ACCESS);
     if (sv) {                               /* (from an earlier setup: put right, not made anew) */
         if (!ChangeServiceConfigW(sv, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, line, NULL, NULL, NULL, NULL, NULL, L"XTFS sticks"))
-            bad = why(L"The service couldn't be changed", GetLastError());
+            bad = why(T(L"The service couldn't be changed", L"서비스를 바꾸지 못했습니다"), GetLastError());
     } else if (!(sv = CreateServiceW(m, XTFS_SERVICE, L"XTFS sticks", SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, line, NULL, NULL, NULL, NULL, NULL)))
-        bad = why(L"The service couldn't be made", GetLastError());
+        bad = why(T(L"The service couldn't be made", L"서비스를 만들지 못했습니다"), GetLastError());
     if (sv && !bad) {
         ChangeServiceConfig2W(sv, SERVICE_CONFIG_DESCRIPTION, &text);
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(SERVICE_RIGHTS, SDDL_REVISION_1, &rights, NULL) || !SetServiceObjectSecurity(sv, DACL_SECURITY_INFORMATION, rights))
-            bad = why(L"The service's permissions couldn't be set", GetLastError());
+            bad = why(T(L"The service's permissions couldn't be set", L"서비스의 권한을 정하지 못했습니다"), GetLastError());
         if (rights) LocalFree(rights);
-        if (!bad && !StartServiceW(sv, 0, NULL) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING) bad = why(L"The service is there but didn't start", GetLastError());
+        if (!bad && !StartServiceW(sv, 0, NULL) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING) bad = why(T(L"The service is there but didn't start", L"서비스는 등록됐지만 시작되지 않았습니다"), GetLastError());
     }
     if (sv) CloseServiceHandle(sv);
     CloseServiceHandle(m);
@@ -169,7 +171,7 @@ static const wchar_t *registered(void) {
     wchar_t path[MAX_PATH + 32], line[MAX_PATH + 48];
     HKEY k;
     LONG e = RegCreateKeyExW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY, 0, NULL, 0, KEY_WRITE, NULL, &k, NULL);
-    if (e) return why(L"The entry in Settings > Apps couldn't be made", (DWORD)e);
+    if (e) return why(T(L"The entry in Settings > Apps couldn't be made", L"설정 > 앱에 항목을 만들지 못했습니다"), (DWORD)e);
     path_of(path, L"uninstall.exe");
     swprintf(line, MAX_PATH + 48, L"\"%ls\" /uninstall", path);
     set_text(k, L"DisplayName", L"XTFS");
@@ -186,7 +188,7 @@ static const wchar_t *registered(void) {
     set_number(k, L"NoRepair", 1);
     set_number(k, L"EstimatedSize", (DWORD)((c_xtfs_end - c_xtfs + c_tray_end - c_tray + c_msi_end - c_msi) / 1024 + 300));
     RegCloseKey(k);
-    if ((e = RegOpenKeyExW(HKEY_LOCAL_MACHINE, RUN_KEY, 0, KEY_SET_VALUE, &k))) return why(L"The icon couldn't be set to start at sign-in", (DWORD)e);
+    if ((e = RegOpenKeyExW(HKEY_LOCAL_MACHINE, RUN_KEY, 0, KEY_SET_VALUE, &k))) return why(T(L"The icon couldn't be set to start at sign-in", L"로그인할 때 아이콘이 시작되도록 하지 못했습니다"), (DWORD)e);
     swprintf(line, MAX_PATH + 48, L"\"%ls\"", path);
     set_text(k, L"XTFS", line);
     RegCloseKey(k);
@@ -197,25 +199,32 @@ static int install(void) {
     wchar_t self[MAX_PATH], path[MAX_PATH + 32], explorer[MAX_PATH + 16], quoted[MAX_PATH + 40];
     const wchar_t *bad;
     int restart = 0;
-    if (!quiet && MessageBoxW(NULL, L"This puts XTFS " XTFS_VERSION L", the X Transfer File System, on this computer:\n\n"
+    if (!quiet && MessageBoxW(NULL, T(L"This puts XTFS " XTFS_VERSION L", the X Transfer File System, on this computer:\n\n"
             L"  \x2022  USB sticks and memory cards with XTFS on them open as drives when they're plugged in\n"
             L"  \x2022  an icon by the clock closes a drive, so that the stick can be pulled out\n"
             L"  \x2022  WinFsp, which Windows needs for such drives, is installed too if it isn't there\n\n"
-            L"It can be removed again in Settings > Apps. Go on?", L"XTFS", MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND) != IDOK) return 1;
-    if (!CreateDirectoryW(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) { show(why(L"The folder for XTFS couldn't be made", GetLastError()), MB_ICONERROR); return 1; }
+            L"It can be removed again in Settings > Apps. Go on?",
+            L"이 컴퓨터에 XTFS " XTFS_VERSION L"(X Transfer File System)을 설치합니다.\n\n"
+            L"  \x2022  XTFS로 된 USB 메모리와 메모리 카드를 꽂으면 드라이브로 열립니다\n"
+            L"  \x2022  시계 옆 아이콘으로 드라이브를 닫은 뒤 USB 메모리를 뽑을 수 있습니다\n"
+            L"  \x2022  이런 드라이브에 필요한 WinFsp가 없으면 함께 설치합니다\n\n"
+            L"설정 > 앱에서 다시 제거할 수 있습니다. 계속할까요?"), L"XTFS", MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND) != IDOK) return 1;
+    if (!CreateDirectoryW(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) { show(why(T(L"The folder for XTFS couldn't be made", L"XTFS 폴더를 만들지 못했습니다"), GetLastError()), MB_ICONERROR); return 1; }
     close_tray();
     if ((bad = stop_service(0)) || (bad = winfsp(&restart))
         || (bad = put(L"xtfs.exe", c_xtfs, c_xtfs_end)) || (bad = put(L"xtfs-tray.exe", c_tray, c_tray_end))
         || (bad = put(L"LICENSE.txt", c_license, c_license_end)) || (bad = put(L"WinFsp-License.txt", c_winfsp_license, c_winfsp_license_end))) { show(bad, MB_ICONERROR); return 1; }
     path_of(path, L"uninstall.exe");
-    if (!GetModuleFileNameW(NULL, self, MAX_PATH) || (_wcsicmp(self, path) && !CopyFileW(self, path, FALSE))) { show(why(L"The program that removes XTFS couldn't be put in its folder", GetLastError()), MB_ICONERROR); return 1; }
+    if (!GetModuleFileNameW(NULL, self, MAX_PATH) || (_wcsicmp(self, path) && !CopyFileW(self, path, FALSE))) { show(why(T(L"The program that removes XTFS couldn't be put in its folder", L"XTFS를 제거하는 프로그램을 폴더에 넣지 못했습니다"), GetLastError()), MB_ICONERROR); return 1; }
     if ((bad = registered()) || (bad = start_service())) { show(bad, MB_ICONERROR); return 1; }
     /* The icon, for whoever is signed in: started by Explorer, so that it isn't an administrator's. */
     path_of(path, L"xtfs-tray.exe");
     if (GetWindowsDirectoryW(explorer, MAX_PATH)) { wcscat(explorer, L"\\explorer.exe"); swprintf(quoted, MAX_PATH + 40, L"\"%ls\"", path); ShellExecuteW(NULL, NULL, explorer, quoted, NULL, SW_SHOWNORMAL); }
-    swprintf(said, 600, L"XTFS is on this computer now.\n\nPlug in an XTFS stick: it opens as a drive by itself. Before pulling it out, click the XTFS icon by the clock "
+    swprintf(said, 600, T(L"XTFS is on this computer now.\n\nPlug in an XTFS stick: it opens as a drive by itself. Before pulling it out, click the XTFS icon by the clock "
              L"(it may be behind the small arrow there) and close its drive.\n\nIf Windows offers to format an XTFS stick, say no: it would be erased.%ls",
-             restart ? L"\n\nWindows has to be started again before the drives work." : L"");
+             L"XTFS를 이 컴퓨터에 설치했습니다.\n\nXTFS USB 메모리를 꽂으면 저절로 드라이브로 열립니다. 뽑기 전에 시계 옆의 XTFS 아이콘"
+             L"(작은 화살표 뒤에 있을 수 있습니다)을 눌러 드라이브를 닫으세요.\n\nWindows가 XTFS USB 메모리를 포맷하겠냐고 물으면 아니요를 누르세요. 포맷하면 모두 지워집니다.%ls"),
+             restart ? T(L"\n\nWindows has to be started again before the drives work.", L"\n\nWindows를 다시 시작해야 드라이브가 동작합니다.") : L"");
     show(said, MB_ICONINFORMATION);
     return 0;
 }
@@ -227,7 +236,7 @@ static int uninstall(void) {
     HKEY k;
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
-    if (!quiet && MessageBoxW(NULL, L"Take XTFS off this computer?\n\nXTFS sticks won't open here any more. What's on them stays as it is.", L"XTFS", MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND) != IDOK) return 1;
+    if (!quiet && MessageBoxW(NULL, T(L"Take XTFS off this computer?\n\nXTFS sticks won't open here any more. What's on them stays as it is.", L"이 컴퓨터에서 XTFS를 제거할까요?\n\n이 컴퓨터에서는 XTFS USB 메모리가 더 이상 열리지 않습니다. 그 안의 파일은 그대로 남습니다."), L"XTFS", MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND) != IDOK) return 1;
     close_tray();
     if ((bad = stop_service(1))) { show(bad, MB_ICONERROR); return 1; }
     if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, RUN_KEY, 0, KEY_SET_VALUE, &k)) { RegDeleteValueW(k, L"XTFS"); RegCloseKey(k); }
@@ -235,7 +244,7 @@ static int uninstall(void) {
     for (unsigned i = 0; i < sizeof files / sizeof *files; ++i) { path_of(path, files[i]); DeleteFileW(path); }
     /* This program is in the folder too, and can't remove itself while it runs: Windows's command
      * line does it a moment later. Only this one file and the folder, if it's empty then. */
-    show(L"XTFS is off this computer.\n\nWinFsp was left, since other programs may use it: it can be removed in Settings > Apps.", MB_ICONINFORMATION);
+    show(T(L"XTFS is off this computer.\n\nWinFsp was left, since other programs may use it: it can be removed in Settings > Apps.", L"XTFS를 이 컴퓨터에서 제거했습니다.\n\n다른 프로그램이 쓸 수 있어서 WinFsp는 남겨 두었습니다. 설정 > 앱에서 제거할 수 있습니다."), MB_ICONINFORMATION);
     path_of(path, L"uninstall.exe");
     if (GetSystemDirectoryW(sys, MAX_PATH)) {
         swprintf(cmd, MAX_PATH + 16, L"%ls\\cmd.exe", sys);
@@ -256,7 +265,7 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE before, wchar_t *line, int how) {
     for (int i = 1; args && i < n; ++i) {
         if (!_wcsicmp(args[i], L"/uninstall")) remove = 1;
         else if (!_wcsicmp(args[i], L"/S")) quiet = 1;
-        else { show(L"xtfs-setup [/uninstall] [/S]\n\n/uninstall: takes XTFS off the computer\n/S: without questions", MB_ICONINFORMATION); return 2; }
+        else { show(T(L"xtfs-setup [/uninstall] [/S]\n\n/uninstall: takes XTFS off the computer\n/S: without questions", L"xtfs-setup [/uninstall] [/S]\n\n/uninstall: 컴퓨터에서 XTFS를 제거합니다\n/S: 묻지 않고 진행합니다"), MB_ICONINFORMATION); return 2; }
     }
     if (!elevated()) {                      /* Windows asks for an administrator's yes, and it's started again as one */
         SHELLEXECUTEINFOW again;
@@ -269,14 +278,14 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE before, wchar_t *line, int how) {
         again.lpFile = exe;
         again.lpParameters = line;
         again.nShow = SW_SHOWNORMAL;
-        if (!ShellExecuteExW(&again) || !again.hProcess) { show(L"XTFS can only be put on or taken off by an administrator of this computer.", MB_ICONERROR); return 1; }
+        if (!ShellExecuteExW(&again) || !again.hProcess) { show(T(L"XTFS can only be put on or taken off by an administrator of this computer.", L"XTFS는 이 컴퓨터의 관리자만 설치하거나 제거할 수 있습니다."), MB_ICONERROR); return 1; }
         WaitForSingleObject(again.hProcess, INFINITE);
         GetExitCodeProcess(again.hProcess, &code);
         CloseHandle(again.hProcess);
         return (int)code;
     }
     const DWORD got = GetEnvironmentVariableW(L"ProgramW6432", dir, MAX_PATH - 40);
-    if (!got || got >= MAX_PATH - 40 || dir[1] != L':') { show(L"Windows doesn't say where its programs are kept.", MB_ICONERROR); return 1; }
+    if (!got || got >= MAX_PATH - 40 || dir[1] != L':') { show(T(L"Windows doesn't say where its programs are kept.", L"Windows의 프로그램 폴더 위치를 알 수 없습니다."), MB_ICONERROR); return 1; }
     wcscat(dir, L"\\XTFS");
     return remove ? uninstall() : install();
 }

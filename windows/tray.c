@@ -32,7 +32,7 @@ static void show(HWND w) {
     icon.uCallbackMessage = WM_TRAY;
     SHSTOCKICONINFO stock = {.cbSize = sizeof stock};
     icon.hIcon = SUCCEEDED(SHGetStockIconInfo(SIID_DRIVEREMOVE, SHGSI_ICON | SHGSI_SMALLICON, &stock)) ? stock.hIcon : LoadIconW(NULL, IDI_APPLICATION);
-    wcscpy(icon.szTip, L"XTFS sticks");
+    wcscpy(icon.szTip, T(L"XTFS sticks", L"XTFS USB 메모리"));
     Shell_NotifyIconW(NIM_ADD, &icon);
 }
 
@@ -60,8 +60,8 @@ static const wchar_t *ask_to_close(wchar_t letter) {
     const SC_HANDLE sv = m ? OpenServiceW(m, XTFS_SERVICE, SERVICE_USER_DEFINED_CONTROL) : NULL;
     if (!sv || !ControlService(sv, XTFS_CONTROL_CLOSE + (DWORD)(letter - L'A'), &s)) {
         const DWORD e = GetLastError();
-        if (e == ERROR_SERVICE_NOT_ACTIVE || e == ERROR_SERVICE_DOES_NOT_EXIST) bad = L"XTFS's service isn't running. It was opened by hand: close it in its window with Ctrl+C.";
-        else { swprintf(said, 160, L"The service didn't take it (Windows error %lu).", e); bad = said; }
+        if (e == ERROR_SERVICE_NOT_ACTIVE || e == ERROR_SERVICE_DOES_NOT_EXIST) bad = T(L"XTFS's service isn't running. It was opened by hand: close it in its window with Ctrl+C.", L"XTFS 서비스가 실행 중이 아닙니다. 직접 연 드라이브입니다. 그 창에서 Ctrl+C로 닫으세요.");
+        else { swprintf(said, 160, T(L"The service didn't take it (Windows error %lu).", L"서비스가 요청을 받지 않았습니다 (Windows 오류 %lu)."), e); bad = said; }
     }
     if (sv) CloseServiceHandle(sv);
     if (m) CloseServiceHandle(m);
@@ -69,14 +69,22 @@ static const wchar_t *ask_to_close(wchar_t letter) {
 }
 
 static void about(HWND w) {
-    MessageBoxW(w, L"XTFS " XTFS_VERSION L", the X Transfer File System, for Windows\n\n"
+    MessageBoxW(w, T(L"XTFS " XTFS_VERSION L", the X Transfer File System, for Windows\n\n"
         L"A stick or card with XTFS on it opens as a drive when it's plugged in. Before pulling it out, "
         L"click this icon and close its drive.\n\n"
         L"To make a stick an XTFS one (everything on it is erased), check one, or name one: choose "
         L"\"Administrator window\" in this menu, and type xtfs for the commands.\n\n"
         L"If Windows offers to format an XTFS stick, say no: it would be erased.\n\n"
         L"Drives work through WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, "
-        L"https://github.com/winfsp/winfsp", L"XTFS", MB_OK | MB_ICONINFORMATION);
+        L"https://github.com/winfsp/winfsp",
+        L"Windows용 XTFS " XTFS_VERSION L" (X Transfer File System)\n\n"
+        L"XTFS로 된 USB 메모리나 메모리 카드를 꽂으면 드라이브로 열립니다. 뽑기 전에 이 아이콘을 눌러 "
+        L"드라이브를 닫으세요.\n\n"
+        L"USB 메모리를 XTFS로 만들거나(안의 내용은 모두 지워집니다), 검사하거나, 이름을 바꾸려면 이 메뉴에서 "
+        L"\"관리자 창\"을 고른 뒤 xtfs 를 입력해 명령을 확인하세요.\n\n"
+        L"Windows가 XTFS USB 메모리를 포맷하겠냐고 물으면 아니요를 누르세요. 포맷하면 모두 지워집니다.\n\n"
+        L"드라이브는 WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos 를 통해 동작합니다. "
+        L"https://github.com/winfsp/winfsp"), L"XTFS", MB_OK | MB_ICONINFORMATION);
 }
 
 /* A window of an administrator's in XTFS's folder, the disks listed in it. */
@@ -99,15 +107,15 @@ static void menu(HWND w) {
     if (!m) return;
     for (int k = 0; k < 26; ++k) {
         if (!(ours >> k & 1)) continue;
-        if (names[k][0]) swprintf(text, 128, L"Close %lc: (%.60ls), to pull it out", (wchar_t)(L'A' + k), names[k]);
-        else swprintf(text, 128, L"Close %lc:, to pull it out", (wchar_t)(L'A' + k));
+        if (names[k][0]) swprintf(text, 128, T(L"Close %lc: (%.60ls), to pull it out", L"%lc: (%.60ls) 닫기 (뽑기 전에)"), (wchar_t)(L'A' + k), names[k]);
+        else swprintf(text, 128, T(L"Close %lc:, to pull it out", L"%lc: 닫기 (뽑기 전에)"), (wchar_t)(L'A' + k));
         AppendMenuW(m, MF_STRING | (closing ? MF_GRAYED : 0), (UINT_PTR)(ID_CLOSE + k), text);
     }
-    if (!ours) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"No XTFS stick is in");
+    if (!ours) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, T(L"No XTFS stick is in", L"꽂혀 있는 XTFS USB 메모리가 없습니다"));
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(m, MF_STRING, ID_WINDOW, L"Administrator window (format, check, name)");
-    AppendMenuW(m, MF_STRING, ID_ABOUT, L"About XTFS");
-    AppendMenuW(m, MF_STRING, ID_HIDE, L"Hide this icon until I sign in again");
+    AppendMenuW(m, MF_STRING, ID_WINDOW, T(L"Administrator window (format, check, name)", L"관리자 창 (포맷, 검사, 이름)"));
+    AppendMenuW(m, MF_STRING, ID_ABOUT, T(L"About XTFS", L"XTFS 정보"));
+    AppendMenuW(m, MF_STRING, ID_HIDE, T(L"Hide this icon until I sign in again", L"다시 로그인할 때까지 이 아이콘 숨기기"));
     GetCursorPos(&at);
     SetForegroundWindow(w);                 /* (or the menu stays when one clicks elsewhere) */
     const int chosen = (int)TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, w, NULL);
@@ -119,7 +127,7 @@ static void menu(HWND w) {
     else if (chosen >= ID_CLOSE && chosen < ID_CLOSE + 26 && !closing) {
         const wchar_t letter = (wchar_t)(L'A' + chosen - ID_CLOSE);
         const wchar_t *bad = ask_to_close(letter);
-        if (bad) { say(L"It isn't closed", bad); return; }
+        if (bad) { say(T(L"It isn't closed", L"닫지 못했습니다"), bad); return; }
         closing = letter;
         waited = 0;
         SetTimer(w, 1, 250, NULL);
@@ -134,12 +142,12 @@ static LRESULT CALLBACK proc(HWND w, UINT what, WPARAM a, LPARAM b) {
     }
     if (what == WM_TIMER && a == 1 && closing) {
         if (!(GetLogicalDrives() >> (closing - L'A') & 1)) {
-            swprintf(text, 160, L"Drive %lc: is closed. The stick can be pulled out now.", closing);
-            say(L"Closed", text);
+            swprintf(text, 160, T(L"Drive %lc: is closed. The stick can be pulled out now.", L"%lc: 드라이브를 닫았습니다. 이제 USB 메모리를 뽑아도 됩니다."), closing);
+            say(T(L"Closed", L"닫았습니다"), text);
         } else if (++waited < 120) return 0;
         else {
-            swprintf(text, 160, L"Drive %lc: is still open. Wait a little and look again; don't pull it out yet.", closing);
-            say(L"It's taking long", text);
+            swprintf(text, 160, T(L"Drive %lc: is still open. Wait a little and look again; don't pull it out yet.", L"%lc: 드라이브가 아직 열려 있습니다. 조금 기다렸다가 다시 확인하세요. 아직 뽑지 마세요."), closing);
+            say(T(L"It's taking long", L"오래 걸리고 있습니다"), text);
         }
         KillTimer(w, 1);
         closing = 0;

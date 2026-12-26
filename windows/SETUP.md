@@ -64,6 +64,6 @@ Try it with a stick whose files you have somewhere else.
 - The setup file isn't signed, so Windows warns about it (step 1).
 - Windows still shows the stick a second time as a drive it can't read, and may offer to format
   it. Say no.
-- The words are English only.
+- The setup program and the icon speak Korean on a Korean Windows; the typed commands are English.
 - WinFsp inside it is GPLv3: give the installer to others only together with the note where
   WinFsp's source is (the installed `WinFsp-License.txt` has it).
