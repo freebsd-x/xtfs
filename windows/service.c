@@ -104,7 +104,7 @@ static void tell(DWORD state, DWORD wait) {
     memset(&s, 0, sizeof s);
     s.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     s.dwCurrentState = state;
-    s.dwControlsAccepted = state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN : 0;
+    s.dwControlsAccepted = state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_PRESHUTDOWN : 0;
     s.dwWaitHint = wait;
     s.dwCheckPoint = state == SERVICE_RUNNING || state == SERVICE_STOPPED ? 0 : ++point;
     SetServiceStatus(handle, &s);
@@ -113,7 +113,8 @@ static void tell(DWORD state, DWORD wait) {
 /* (On a thread of Windows's: it only leaves word, and the loop below does the work.) */
 static DWORD WINAPI on_control(DWORD control, DWORD kind, void *data, void *c) {
     (void)data; (void)c;
-    if (control == SERVICE_CONTROL_STOP || control == SERVICE_CONTROL_SHUTDOWN) InterlockedExchange(&stopping, 1);
+    /* (Before the rest of Windows shuts down there's time for a slow stick; at the shutdown itself, seconds.) */
+    if (control == SERVICE_CONTROL_STOP || control == SERVICE_CONTROL_PRESHUTDOWN || control == SERVICE_CONTROL_SHUTDOWN) InterlockedExchange(&stopping, 1);
     else if (control == SERVICE_CONTROL_DEVICEEVENT) {
         if (kind != DBT_DEVICEARRIVAL && kind != DBT_DEVICEREMOVECOMPLETE) return NO_ERROR;
         InterlockedExchange(&looks, 4);     /* now, and again while it settles: a disk just in may not be read yet */
@@ -166,12 +167,17 @@ static void WINAPI service_main(DWORD argc, wchar_t **argv) {
     note(L"XTFS %ls started%ls", XTFS_VERSION, told ? L"" : L"; Windows won't tell of new disks");
     InterlockedExchange(&looks, 3);         /* (as the computer starts, disks come late) */
     tell(SERVICE_RUNNING, 0);
+    unsigned long long mark = windisk_mark();
     while (!stopping) {
         if (now) look(&w, &o);
         now = 0;
         const DWORD n = running(&w, h, of);
-        const DWORD r = WaitForMultipleObjects(n, h, FALSE, looks > 0 ? 2000 : INFINITE);
-        if (r == WAIT_TIMEOUT) { InterlockedDecrement(&looks); now = 1; }
+        const DWORD r = WaitForMultipleObjects(n, h, FALSE, looks > 0 ? 2000 : 3000);
+        if (r == WAIT_TIMEOUT && looks > 0) { InterlockedDecrement(&looks); now = 1; }
+        else if (r == WAIT_TIMEOUT) {       /* (a card put into its reader, or taken out) */
+            const unsigned long long m = windisk_mark();
+            if (m != mark) { mark = m; now = 1; InterlockedExchange(&looks, 1); }
+        }
         else if (r == WAIT_OBJECT_0) {
             const LONG c = InterlockedExchange(&closes, 0);
             if (InterlockedExchange(&afresh, 0)) watch_afresh(&w);

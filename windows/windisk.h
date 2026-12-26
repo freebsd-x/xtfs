@@ -29,6 +29,10 @@ unsigned windisk_list(struct windisk_info *out, unsigned most);
  * 0, or a message to show. `for_format`: only a removable one, and never the system's. */
 const wchar_t *windisk_open(struct windisk *d, struct xtfs_io *io, const wchar_t *which, int write, int for_format);
 void windisk_close(struct windisk *d);
+/* Asks a disk whether it's still there (`gone` is set if not): one that's idle doesn't tell by itself. */
+void windisk_ask(struct windisk *d);
+/* Something about the disks and the cards in their readers, to compare: it changes when one comes or goes. */
+unsigned long long windisk_mark(void);
 /* What went wrong, with Windows's own number for it (looked up, it says more). When the
  * number says an administrator is needed and this window isn't one's: how to open one. */
 const wchar_t *windisk_why(const wchar_t *what, unsigned long error);

@@ -30,6 +30,7 @@ LPWSTR CharUpperW(LPWSTR c) { const uintptr_t x = (uintptr_t)c; return (LPWSTR)(
 int MultiByteToWideChar(unsigned cp, DWORD f, const char *s, int len, wchar_t *to, int room) { (void)cp; (void)f; (void)len; int n = 0; do { if (n == room) return 0; to[n] = (uint8_t)s[n]; } while (s[n++]); return n; }
 int WideCharToMultiByte(unsigned cp, DWORD f, const wchar_t *s, int len, char *to, int room, const char *d, BOOL *u) { (void)cp; (void)f; (void)len; (void)d; (void)u; int n = 0; do { if (n == room || s[n] > 127) return 0; to[n] = (char)s[n]; } while (s[n++]); return n; }
 static int told;                            /* drives Explorer was told of, less those it was told went */
+void windisk_ask(struct windisk *d) { (void)d; }
 void windisk_tell(wchar_t letter, int there) { told += letter == 'F' ? (there ? 1 : -1) : 100; }
 const wchar_t *windisk_why(const wchar_t *what, unsigned long e) { (void)e; return what; }
 const wchar_t *windisk_refused(const wchar_t *what, long s) { (void)s; return what; }
@@ -43,7 +44,9 @@ BOOL ConvertStringSecurityDescriptorToSecurityDescriptorW(const wchar_t *s, DWOR
 static FSP_FILE_SYSTEM fs;
 static wchar_t mounted;
 NTSTATUS FspFileSystemCreate(PWSTR d, const FSP_FSCTL_VOLUME_PARAMS *p, const FSP_FILE_SYSTEM_INTERFACE *i, FSP_FILE_SYSTEM **o) { (void)d; CHECK(p->SectorSize == 4096); fs.Interface = i; *o = &fs; return 0; }
-VOID FspFileSystemDelete(FSP_FILE_SYSTEM *f) { (void)f; }
+static xtfs_volume *served;
+static int unsafe;                          /* the letter went while something wasn't written yet */
+VOID FspFileSystemDelete(FSP_FILE_SYSTEM *f) { (void)f; if (served && xtfs_dirty(served)) unsafe = 1; }
 NTSTATUS FspFileSystemSetMountPoint(FSP_FILE_SYSTEM *f, PWSTR w) { (void)f; if (w[4] == 'E') return STATUS_ACCESS_DENIED; mounted = w[4]; return 0; }
 NTSTATUS FspFileSystemStartDispatcher(FSP_FILE_SYSTEM *f, ULONG n) { (void)f; (void)n; serving = 1; return 0; }
 VOID FspFileSystemStopDispatcher(FSP_FILE_SYSTEM *f) { (void)f; serving = 0; }
@@ -302,6 +305,7 @@ DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
     (void)h; (void)ms;
     CHECK(serving);
     if (turn++ % 80 == 0) script();
+    if (turn % 80 == 0) CHECK(!mk(L"\\late", 0) && !rm(L"\\late"));  /* a change in the last moment */
     return turn % 80 ? WAIT_TIMEOUT : 0;    /* (long enough for a commit by itself) */
 }
 static void ready(wchar_t c) { CHECK(c == 'F'); }
@@ -317,7 +321,10 @@ int main(int argc, char **argv) {
     if (!disk || xtfs_format(&io, &how)) return 1;
     for (again = 0; again < 2; ++again) {
         CHECK(!xtfs_mount(&io, 0, &v));
+        served = v;
         CHECK(!winfs_serve(v, &d, 0, NULL, ready));
+        CHECK(!unsafe);
+        served = NULL;
         CHECK(xtfs_check(v, 0, say, NULL) == 0);
         CHECK(!xtfs_unmount(v));
     }

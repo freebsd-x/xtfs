@@ -3,6 +3,8 @@
 #include "winfs.h"
 #include "service.h"
 #include <ntsecapi.h>
+#include <fcntl.h>
+#include <io.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -29,7 +31,7 @@ static int fail(const wchar_t *what, const wchar_t *why) { fwprintf(stderr, L"%l
 static int fail_e(const wchar_t *what, int e) { fwprintf(stderr, L"%ls: %hs\n", what, xtfs_error(e)); return 1; }
 
 static BOOL WINAPI on_ctrl(DWORD kind) {
-    (void)kind;
+    if (held && kind != CTRL_SHUTDOWN_EVENT) return TRUE;   /* (somebody signing out isn't the service's end) */
     SetEvent(stop);
     WaitForSingleObject(stopped, 10000);    /* (Windows ends the program when this returns) */
     return TRUE;
@@ -78,7 +80,7 @@ static int do_mount(const wchar_t *which, wchar_t letter, int read_only, HANDLE 
     if (i.read_only && !read_only) wprintf(L"Only to read: %hs\n", xtfs_error(i.read_only));
     stop = given_stop ? given_stop : CreateEventW(NULL, TRUE, FALSE, NULL);
     stopped = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!given_stop) SetConsoleCtrlHandler(on_ctrl, TRUE);
+    SetConsoleCtrlHandler(on_ctrl, TRUE);
     bad = winfs_serve(v, &d, letter, stop, ready);
     if (d.gone || read_only) { xtfs_abandon(v); e = 0; } else e = xtfs_unmount(v);
     windisk_close(&d);
@@ -169,6 +171,10 @@ static int do_format(const wchar_t *which, const wchar_t *name) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    /* (Or the first name with a letter that isn't English ends what's written. The service has
+     * neither of them, and Windows ends a program that asks this of one that isn't there.) */
+    if (_fileno(stdout) >= 0) _setmode(_fileno(stdout), _O_U8TEXT);
+    if (_fileno(stderr) >= 0) _setmode(_fileno(stderr), _O_U8TEXT);
     if (argc == 2 && !wcscmp(argv[1], L"list")) return do_list();
     if (argc == 2 && !wcscmp(argv[1], L"service")) return service_run();
     if (argc == 6 && !wcscmp(argv[1], L"held")) {       /* (the service's: held DISK LETTER its-stop-event its-number) */

@@ -29,7 +29,7 @@ CARRIED(c_winfsp_license, "WinFsp-License.txt");
  * see how it is and ask it to close a drive (CR: the controls of installed.h). */
 #define SERVICE_RIGHTS L"D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
 
-static int quiet;
+static int quiet, asked;                    /* asked: started again as an administrator by itself (/asked) */
 static wchar_t dir[MAX_PATH];               /* ...\Program Files\XTFS */
 static wchar_t said[600];
 
@@ -164,6 +164,14 @@ static const wchar_t *start_service(void) {
     return bad;
 }
 
+/* A setup that couldn't go on: the service there was before runs again, so that its sticks open. */
+static void resume_service(void) {
+    const SC_HANDLE m = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    const SC_HANDLE sv = m ? OpenServiceW(m, XTFS_SERVICE, SERVICE_START) : NULL;
+    if (sv) { StartServiceW(sv, 0, NULL); CloseServiceHandle(sv); }
+    if (m) CloseServiceHandle(m);
+}
+
 static void set_text(HKEY k, const wchar_t *name, const wchar_t *value) { RegSetValueExW(k, name, 0, REG_SZ, (const BYTE *)value, (DWORD)((wcslen(value) + 1) * sizeof(wchar_t))); }
 static void set_number(HKEY k, const wchar_t *name, DWORD value) { RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE *)&value, sizeof value); }
 
@@ -213,13 +221,15 @@ static int install(void) {
     close_tray();
     if ((bad = stop_service(0)) || (bad = winfsp(&restart))
         || (bad = put(L"xtfs.exe", c_xtfs, c_xtfs_end)) || (bad = put(L"xtfs-tray.exe", c_tray, c_tray_end))
-        || (bad = put(L"LICENSE.txt", c_license, c_license_end)) || (bad = put(L"WinFsp-License.txt", c_winfsp_license, c_winfsp_license_end))) { show(bad, MB_ICONERROR); return 1; }
+        || (bad = put(L"LICENSE.txt", c_license, c_license_end)) || (bad = put(L"WinFsp-License.txt", c_winfsp_license, c_winfsp_license_end))) { resume_service(); show(bad, MB_ICONERROR); return 1; }
     path_of(path, L"uninstall.exe");
-    if (!GetModuleFileNameW(NULL, self, MAX_PATH) || (_wcsicmp(self, path) && !CopyFileW(self, path, FALSE))) { show(why(T(L"The program that removes XTFS couldn't be put in its folder", L"XTFS를 제거하는 프로그램을 폴더에 넣지 못했습니다"), GetLastError()), MB_ICONERROR); return 1; }
-    if ((bad = registered()) || (bad = start_service())) { show(bad, MB_ICONERROR); return 1; }
-    /* The icon, for whoever is signed in: started by Explorer, so that it isn't an administrator's. */
+    if (!GetModuleFileNameW(NULL, self, MAX_PATH) || (_wcsicmp(self, path) && !CopyFileW(self, path, FALSE))) { const DWORD e = GetLastError(); resume_service(); SetLastError(e); show(why(T(L"The program that removes XTFS couldn't be put in its folder", L"XTFS를 제거하는 프로그램을 폴더에 넣지 못했습니다"), GetLastError()), MB_ICONERROR); return 1; }
+    if ((bad = registered()) || (bad = start_service())) { resume_service(); show(bad, MB_ICONERROR); return 1; }
+    /* The icon, for whoever is signed in: started by Explorer, so that it isn't an administrator's.
+     * (Asked for by a program of the person's own, that one starts it: the administrator who
+     * said yes may be somebody else.) */
     path_of(path, L"xtfs-tray.exe");
-    if (GetWindowsDirectoryW(explorer, MAX_PATH)) { wcscat(explorer, L"\\explorer.exe"); swprintf(quoted, MAX_PATH + 40, L"\"%ls\"", path); ShellExecuteW(NULL, NULL, explorer, quoted, NULL, SW_SHOWNORMAL); }
+    if (!asked && GetWindowsDirectoryW(explorer, MAX_PATH)) { wcscat(explorer, L"\\explorer.exe"); swprintf(quoted, MAX_PATH + 40, L"\"%ls\"", path); ShellExecuteW(NULL, NULL, explorer, quoted, NULL, SW_SHOWNORMAL); }
     swprintf(said, 600, T(L"XTFS is on this computer now.\n\nPlug in an XTFS stick: it opens as a drive by itself. Before pulling it out, click the XTFS icon by the clock "
              L"(it may be behind the small arrow there) and close its drive.\n\nIf Windows offers to format an XTFS stick, say no: it would be erased.%ls",
              L"XTFS를 이 컴퓨터에 설치했습니다.\n\nXTFS USB 메모리를 꽂으면 저절로 드라이브로 열립니다. 뽑기 전에 시계 옆의 XTFS 아이콘"
@@ -258,15 +268,20 @@ static int uninstall(void) {
 }
 
 int WINAPI wWinMain(HINSTANCE self, HINSTANCE before, wchar_t *line, int how) {
-    wchar_t exe[MAX_PATH];
+    wchar_t exe[MAX_PATH], again_line[200];
     int n = 0, remove = 0;
-    (void)self; (void)before; (void)how;
+    (void)self; (void)before; (void)line; (void)how;
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);  /* (it's run from Downloads: nothing that lies beside it is loaded) */
     wchar_t **args = CommandLineToArgvW(GetCommandLineW(), &n);
     for (int i = 1; args && i < n; ++i) {
         if (!_wcsicmp(args[i], L"/uninstall")) remove = 1;
         else if (!_wcsicmp(args[i], L"/S")) quiet = 1;
+        else if (!_wcsicmp(args[i], L"/asked")) asked = 1;
         else { show(T(L"xtfs-setup [/uninstall] [/S]\n\n/uninstall: takes XTFS off the computer\n/S: without questions", L"xtfs-setup [/uninstall] [/S]\n\n/uninstall: 컴퓨터에서 XTFS를 제거합니다\n/S: 묻지 않고 진행합니다"), MB_ICONINFORMATION); return 2; }
     }
+    const DWORD got = GetEnvironmentVariableW(L"ProgramW6432", dir, MAX_PATH - 40);
+    if (!got || got >= MAX_PATH - 40 || dir[1] != L':') { show(T(L"Windows doesn't say where its programs are kept.", L"Windows의 프로그램 폴더 위치를 알 수 없습니다."), MB_ICONERROR); return 1; }
+    wcscat(dir, L"\\XTFS");
     if (!elevated()) {                      /* Windows asks for an administrator's yes, and it's started again as one */
         SHELLEXECUTEINFOW again;
         DWORD code = 1;
@@ -276,16 +291,15 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE before, wchar_t *line, int how) {
         again.fMask = SEE_MASK_NOCLOSEPROCESS;
         again.lpVerb = L"runas";
         again.lpFile = exe;
-        again.lpParameters = line;
+        swprintf(again_line, 200, L"%ls%ls/asked", remove ? L"/uninstall " : L"", quiet ? L"/S " : L"");
+        again.lpParameters = again_line;
         again.nShow = SW_SHOWNORMAL;
         if (!ShellExecuteExW(&again) || !again.hProcess) { show(T(L"XTFS can only be put on or taken off by an administrator of this computer.", L"XTFS는 이 컴퓨터의 관리자만 설치하거나 제거할 수 있습니다."), MB_ICONERROR); return 1; }
         WaitForSingleObject(again.hProcess, INFINITE);
         GetExitCodeProcess(again.hProcess, &code);
         CloseHandle(again.hProcess);
+        if (!code && !remove && dir[0]) { wchar_t tray[MAX_PATH + 32]; path_of(tray, L"xtfs-tray.exe"); ShellExecuteW(NULL, NULL, tray, NULL, NULL, SW_SHOWNORMAL); }
         return (int)code;
     }
-    const DWORD got = GetEnvironmentVariableW(L"ProgramW6432", dir, MAX_PATH - 40);
-    if (!got || got >= MAX_PATH - 40 || dir[1] != L':') { show(T(L"Windows doesn't say where its programs are kept.", L"Windows의 프로그램 폴더 위치를 알 수 없습니다."), MB_ICONERROR); return 1; }
-    wcscat(dir, L"\\XTFS");
     return remove ? uninstall() : install();
 }

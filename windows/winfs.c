@@ -492,6 +492,7 @@ const wchar_t *winfs_serve(xtfs_volume *v, struct windisk *d, wchar_t letter, HA
     FSP_FILE_SYSTEM *f = NULL;
     struct xtfs_volinfo i;
     const wchar_t *bad = NULL;
+    int served = 0;
     if (!load()) return L"WinFsp isn't installed: get it from https://winfsp.dev (WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos)";
     s.v = v;
     s.d = d;
@@ -533,17 +534,25 @@ const wchar_t *winfs_serve(xtfs_volume *v, struct windisk *d, wchar_t letter, HA
     if (!bad) {
         windisk_tell(letter, 1);
         ready(letter);
-        while (WaitForSingleObject(stop, 500) == WAIT_TIMEOUT && !d->gone) {
+        for (unsigned turn = 0; WaitForSingleObject(stop, 500) == WAIT_TIMEOUT && !d->gone; ++turn) {
+            if (turn % 4 == 3) windisk_ask(d);
             EnterCriticalSection(&s.lock);
             if (s.since && GetTickCount64() - s.since >= COMMIT_MS) { (void)xtfs_commit(v); s.since = 0; }
             LeaveCriticalSection(&s.lock);
         }
         FspFileSystemStopDispatcher(f);
-        windisk_tell(letter, 0);
+        served = 1;
         if (d->gone) bad = L"it was pulled out: what was written in the last seconds may be missing";
     }
     while (s.opened) closed(s.opened);      /* (those that were still open) */
+    /* All of it is on the stick before the drive's letter goes: that's what tells the person
+     * (and the icon by the clock) that it can be pulled out. */
+    if (!d->gone && !i.read_only) {
+        const int e = xtfs_commit(v);
+        if (e && !bad) bad = L"the last changes couldn't be written to it";
+    }
     FspFileSystemDelete(f);
+    if (served) windisk_tell(letter, 0);
     wn_end(&s.names);
     LocalFree(s.sd);
     return bad;

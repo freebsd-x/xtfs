@@ -98,6 +98,32 @@ static int ask(HANDLE h, DWORD code, void *in, DWORD in_size, void *out, DWORD s
     return DeviceIoControl(h, code, in, in_size, out, size, &got, NULL) != 0;
 }
 
+/* (By a question that starts no disk that's resting, and reads nothing.) */
+static int answers(HANDLE h, ULONG *cards) {
+    DWORD got;
+    *cards = 0;
+    return DeviceIoControl(h, IOCTL_STORAGE_CHECK_VERIFY2, NULL, 0, cards, sizeof *cards, &got, NULL) != 0;
+}
+
+void windisk_ask(struct windisk *d) {
+    ULONG cards;
+    if (d->is_device && !answers(d->h, &cards) && gone_error(GetLastError())) d->gone = 1;
+}
+
+/* A card put into a reader that's in already is no new disk, and Windows tells nobody but
+ * windows of it: so the service compares this now and then. */
+unsigned long long windisk_mark(void) {
+    unsigned long long mark = 0;
+    for (unsigned k = 0; k < DISKS; ++k) {
+        ULONG cards = 0;
+        unsigned is = 0;
+        const HANDLE h = open_disk(k, 0);
+        if (h != INVALID_HANDLE_VALUE) { is = 1 + (unsigned)answers(h, &cards); CloseHandle(h); }
+        mark = (mark ^ is ^ (unsigned long long)cards << 2) * 1099511628211ull;
+    }
+    return mark;
+}
+
 /* The disks a volume is on. 0: it isn't known. */
 static int on_disk(HANDLE volume, unsigned disk, int *is) {
     union { VOLUME_DISK_EXTENTS e; uint8_t room[sizeof(VOLUME_DISK_EXTENTS) + 31 * sizeof(DISK_EXTENT)]; } x;
