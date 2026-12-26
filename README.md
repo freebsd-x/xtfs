@@ -19,7 +19,8 @@ copy of anything on it.
 - `lib/`: the file system in plain C, without an operating system in it
 - `tools/`: `newfs_xtfs`, `fsck_xtfs`, `label_xtfs` (the volume's name, shown or changed), and `mount_xtfs`, which mounts by FreeBSD's fusefs
 - `kernel/`: `xtfs.ko`, the driver for FreeBSD's kernel
-- `windows/`: `xtfs.exe`, which opens, checks and formats sticks on Windows, through WinFsp
+- `windows/`: `xtfs.exe`, which opens, checks and formats sticks on Windows, through WinFsp;
+  `xtfs-setup.exe` installs it with a service that opens sticks when they're plugged in
 - `tests/`, `vmtest/`: the tests
 
 ## Building (FreeBSD 15, amd64)
@@ -43,6 +44,7 @@ different names.
 (`sh windows/test.sh`). Don't use it on a stick whose files you have nowhere else.
 
     sh windows/build.sh ZIG WINFSP-INC  # xtfs.exe; what the two are is told in the script
+    sh windows/build-setup.sh ...       # xtfs-setup.exe, the installer (windows/SETUP.md)
                                         # windows/TEST.md: a first try, step by step
 
     xtfs list                           # as an administrator: the disks, and which are XTFS

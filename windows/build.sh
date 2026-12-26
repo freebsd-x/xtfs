@@ -8,4 +8,4 @@ set -eu
 [ $# -ge 2 ] || { sed -n '3,6s/^# //p' "$0"; exit 2; }
 cd "$(dirname "$0")"
 exec "$1" cc -target x86_64-windows-gnu -std=c11 -O2 -Wall -Wextra -Werror -municode -s \
-    -isystem "$2" -o "${3:-xtfs.exe}" xtfs.c winfs.c windisk.c names.c ../lib/*.c -ladvapi32 -luser32 -lshell32
+    -isystem "$2" -o "${3:-xtfs.exe}" xtfs.c service.c watch.c winfs.c windisk.c names.c ../lib/*.c -ladvapi32 -luser32 -lshell32

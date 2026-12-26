@@ -8,5 +8,7 @@ F="-std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanit
 cc $F -o "$O/namestest" namestest.c names.c ../lib/*.c
 cc $F -fshort-wchar -include fake/wchar16.h -Wno-incompatible-library-redeclaration -Dwcscspn=t_cspn -Dwcscpy=t_cpy -Dwcscat=t_cat -Ifake \
     -o "$O/winfstest" winfstest.c winfs.c names.c ../lib/*.c
+cc $F -o "$O/watchtest" watchtest.c watch.c
 "$O/namestest"
+"$O/watchtest"
 for seed in 1 2 3; do "$O/winfstest" $seed; done

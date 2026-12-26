@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: MIT
  * xtfs: XTFS sticks on Windows. */
 #include "winfs.h"
+#include "service.h"
 #include <ntsecapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
 
 static HANDLE stop, stopped;
+static int held;                            /* started by the service: nobody reads what's said but the log */
 
 static int usage(void) {
     fputws(L"XTFS, the X Transfer File System, for Windows\n\n"
@@ -33,7 +35,13 @@ static BOOL WINAPI on_ctrl(DWORD kind) {
     return TRUE;
 }
 
-static void ready(wchar_t letter) { wprintf(L"It's drive %lc: now. Ctrl+C closes it.\n", letter); fflush(stdout); }
+static void ready(wchar_t letter) {
+    if (held) wprintf(L"  it's drive %lc:\n", letter); else wprintf(L"It's drive %lc: now. Ctrl+C closes it.\n", letter);
+    fflush(stdout);
+}
+
+/* The service that started this is gone (it shouldn't be): the drive is closed as if asked. */
+static DWORD WINAPI parent_gone(void *parent) { WaitForSingleObject(parent, INFINITE); SetEvent(stop); return 0; }
 
 static int do_list(void) {
     static struct windisk_info i[256];
@@ -50,7 +58,7 @@ static int do_list(void) {
     return 0;
 }
 
-static int do_mount(const wchar_t *which, wchar_t letter, int read_only) {
+static int do_mount(const wchar_t *which, wchar_t letter, int read_only, HANDLE given_stop) {
     struct windisk d;
     struct xtfs_io io;
     struct xtfs_volinfo i;
@@ -68,9 +76,9 @@ static int do_mount(const wchar_t *which, wchar_t letter, int read_only) {
     xtfs_info(v, &i);
     if (i.cut) wprintf(L"It was pulled out while being written to: the last whole state is used.\n");
     if (i.read_only && !read_only) wprintf(L"Only to read: %hs\n", xtfs_error(i.read_only));
-    stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    stop = given_stop ? given_stop : CreateEventW(NULL, TRUE, FALSE, NULL);
     stopped = CreateEventW(NULL, TRUE, FALSE, NULL);
-    SetConsoleCtrlHandler(on_ctrl, TRUE);
+    if (!given_stop) SetConsoleCtrlHandler(on_ctrl, TRUE);
     bad = winfs_serve(v, &d, letter, stop, ready);
     if (d.gone || read_only) { xtfs_abandon(v); e = 0; } else e = xtfs_unmount(v);
     windisk_close(&d);
@@ -154,12 +162,24 @@ static int do_format(const wchar_t *which, const wchar_t *name) {
     if (!e && !(e = xtfs_mount(&io, XTFS_MOUNT_RO, &v))) { xtfs_info(v, &i); xtfs_abandon(v); }
     windisk_close(&d);
     if (e) return e == XTFS_ENOSPC ? fail(which, L"too small (32 MB at least)") : fail_e(which, e);
-    wprintf(L"It's XTFS now, %llu MB free. Open it with: xtfs mount %ls\n", (unsigned long long)(i.free >> 8), which);
+    /* With the service there (the setup program's), it opens as a drive by itself. */
+    if (!service_poke()) wprintf(L"It's XTFS now, %llu MB free. It opens as a drive by itself in a moment.\n", (unsigned long long)(i.free >> 8));
+    else wprintf(L"It's XTFS now, %llu MB free. Open it with: xtfs mount %ls\n", (unsigned long long)(i.free >> 8), which);
     return 0;
 }
 
 int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && !wcscmp(argv[1], L"list")) return do_list();
+    if (argc == 2 && !wcscmp(argv[1], L"service")) return service_run();
+    if (argc == 6 && !wcscmp(argv[1], L"held")) {       /* (the service's: held DISK LETTER its-stop-event its-number) */
+        const HANDLE given = (HANDLE)(uintptr_t)wcstoull(argv[4], NULL, 10);
+        const HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(argv[5], NULL, 10));
+        if (!given || !parent) return usage();
+        held = 1;
+        stop = given;
+        CloseHandle(CreateThread(NULL, 0, parent_gone, parent, 0, NULL));
+        return do_mount(argv[2], argv[3][0], 0, given);
+    }
     if (argc < 3) return usage();
     if (!wcscmp(argv[1], L"format") && argc <= 4) return do_format(argv[2], argc == 4 ? argv[3] : NULL);
     if (!wcscmp(argv[1], L"name") && argc <= 4) return do_name(argv[2], argc == 4 ? argv[3] : NULL);
@@ -173,7 +193,7 @@ int wmain(int argc, wchar_t **argv) {
             else if (c >= L'A' && c <= L'Z' && (!argv[k][1] || (argv[k][1] == L':' && !argv[k][2]))) letter = c;
             else return usage();
         }
-        return do_mount(argv[2], letter, read_only);
+        return do_mount(argv[2], letter, read_only, NULL);
     }
     return usage();
 }
