@@ -9,7 +9,7 @@ ${B}/newfs_xtfs: newfs_xtfs.c disk.c ${LIB} ${HDR}
 	${CC} ${CFLAGS} -o $@ newfs_xtfs.c disk.c ${LIB} -lutil
 ${B}/fsck_xtfs: fsck_xtfs.c disk.c ${LIB} ${HDR}
 	${CC} ${CFLAGS} -o $@ fsck_xtfs.c disk.c ${LIB}
-${B}/label_xtfs: label_xtfs.c disk.c ${LIB} ${HDR}
+${B}/label_xtfs: label_xtfs.c disk.c ../kernel/xtfs_ioctl.h ${LIB} ${HDR}
 	${CC} ${CFLAGS} -o $@ label_xtfs.c disk.c ${LIB}
 ${B}/mount_xtfs: mount_xtfs.c serve.c disk.c ${LIB} ${HDR}
 	${CC} ${CFLAGS} -o $@ mount_xtfs.c serve.c disk.c ${LIB}

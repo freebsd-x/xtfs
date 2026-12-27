@@ -8,7 +8,7 @@ if [ -f /root/begun ]; then step "WRONG the kernel stopped: see above"; touch /r
 touch /root/begun; sync
 step begin "$(uname -r) $(uname -i)"
 sysctl debug.debugger_on_panic=0 debug.trace_on_panic=1 kern.panic_reboot_wait_time=3 2>/dev/null
-mkdir -p /b /x /ref && cp /t/newfs_xtfs /t/fsck_xtfs /t/fsx /t/racetest /t/xtfs.ko /b/ && chmod +x /b/*
+mkdir -p /b /x /ref && cp /t/newfs_xtfs /t/fsck_xtfs /t/label_xtfs /t/fsx /t/racetest /t/xtfs.ko /b/ && chmod +x /b/*
 I=/xtfs.img
 used() { vmstat -m | awk '$1 == "xtfs" { print $2 + 0 }'; }
 mt() { mount -t xtfs "$@"; }
@@ -19,6 +19,17 @@ ok "mount"                       mt /dev/$M /x
 mount | grep /x; df -h /x
 no "a second mount of it"        mt /dev/$M /mnt
 no "unload it while it's mounted" kldunload xtfs
+name() { [ "$(/b/label_xtfs "$1")" = "$2" ]; }
+ok "its name, by its device"     name /dev/$M Stick
+ok "and by its folder"           name /x Stick
+ok "renamed while it's mounted"  /b/label_xtfs /dev/$M "사진 2026"
+ok "the new name"                name /x "사진 2026"
+no "a name of 65 bytes"          /b/label_xtfs /x "$(printf '%065d' 0)"
+no "a name of two lines"         /b/label_xtfs /x "$(printf 'two\nlines')"
+no "another user renames it"     su -m nobody -c '/b/label_xtfs /x Mine'
+ok "another user sees it"        su -m nobody -c '/b/label_xtfs /x'
+mkdir /x/sub; no "asked of a folder in it" /b/label_xtfs /x/sub; rmdir /x/sub
+ok "the name as it was"          name /x "사진 2026"
 cp -R /usr/share/man/man[1-9] /usr/share/zoneinfo /ref/
 start=$(date +%s)
 ok "copy $(find /ref -type f | wc -l | tr -d ' ') files" cp -R /ref/ /x/
@@ -66,11 +77,14 @@ ok "and gone"                    rm -r /x/many
 no "unmount while it's in use"   sh -c 'exec 3< /x/large; umount /x'
 ok "unmount"                     umount /x
 ok "fsck"                        /b/fsck_xtfs /dev/$M
+ok "the name after an unmount"   name /dev/$M "사진 2026"
 step "memory still held: $(used)"
 mt -o ro /dev/$M /x; start=$(date +%s); cat /x/large > /dev/null; step "100 MB read in $(( $(date +%s) - start )) s"; umount /x
 ok "mount again, read-only"      mt -o ro /dev/$M /x
 no "written though read-only"    touch /x/no
 no "changed though read-only"    chmod 777 /x/2
+no "renamed though read-only"    /b/label_xtfs /x No
+ok "its name, read-only"         name /x "사진 2026"
 ok "the large file is the same"  sh -c "[ \$(sha256 -q /x/large) = $A ]"
 ok "and all the others"          sh -c 'diff -r /ref/zoneinfo /x/zones && diff -r /ref/man1 /x/man1'
 umount /x

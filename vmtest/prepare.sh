@@ -8,12 +8,12 @@
 set -eu
 X=$(cd "$(dirname "$0")/.." && pwd); VM=${XTFS_VM:-$HOME/vm/xtfs}; DK=$VM/debug-kernel/obj
 mkdir -p "$VM/build/tools"
-(cd "$X/tools" && make B="$VM/build/tools" "$VM/build/tools/newfs_xtfs" "$VM/build/tools/fsck_xtfs" "$VM/build/tools/mount_xtfs")
+(cd "$X/tools" && make B="$VM/build/tools" "$VM/build/tools/newfs_xtfs" "$VM/build/tools/fsck_xtfs" "$VM/build/tools/label_xtfs" "$VM/build/tools/mount_xtfs")
 cc -O2 -w -o "$VM/build/tools/fsx" /usr/src/tools/regression/fsx/fsx.c
 cc -O2 -Wall -Wextra -o "$VM/build/tools/racetest" "$X/vmtest/racetest.c"
 cd_of() { # name, its module
 	C=$VM/cd-$1; rm -rf "$C"; mkdir -p "$C"
-	cp "$VM"/build/tools/newfs_xtfs "$VM"/build/tools/fsck_xtfs "$VM"/build/tools/fsx "$VM"/build/tools/racetest "$C/"
+	cp "$VM"/build/tools/newfs_xtfs "$VM"/build/tools/fsck_xtfs "$VM"/build/tools/label_xtfs "$VM"/build/tools/fsx "$VM"/build/tools/racetest "$C/"
 	cp "$2" "$C/xtfs.ko"
 	cp "$X/vmtest/kerneltest.sh" "$X/tests/stick.sh" "$C/"; cp "$X/vmtest/kernel-user-data" "$C/user-data"
 	printf 'instance-id: xtfs-%s\nlocal-hostname: xtfs-%s\n' "$1" "$1" > "$C/meta-data"

@@ -4,6 +4,7 @@
  * A file's contents are cached in buffers, which mapped pages share. What's written goes to the
  * library at once, so a buffer is never dirty, and a full volume says so to who writes. */
 #include "xtfs_kern.h"
+#include "xtfs_ioctl.h"
 #include <sys/bio.h>
 #include <sys/buf.h>
 #include <sys/dirent.h>
@@ -263,6 +264,45 @@ static int xv_fsync(struct vop_fsync_args *ap) {
     return ap->a_waitfor == MNT_WAIT ? xtfs_flush(ap->a_vp->v_mount) : 0;
 }
 static int xv_fdatasync(struct vop_fdatasync_args *ap) { return xtfs_flush(ap->a_vp->v_mount); }
+
+/* The volume's name, asked of its top folder (which isn't locked here). */
+static int xv_ioctl(struct vop_ioctl_args *ap) {
+    struct vnode *vp = ap->a_vp;
+    struct xtfs_volname *name = ap->a_data;
+    struct xtfs_volinfo i;
+    struct mount *mp;
+    struct xm *xm;
+    int error;
+    if (ap->a_command != XTFSIOC_GETNAME && ap->a_command != XTFSIOC_SETNAME) return ENOTTY;
+    if (ap->a_command == XTFSIOC_GETNAME) {
+        if (vn_lock(vp, LK_SHARED)) return EBADF;               /* (unmounted meanwhile) */
+        error = vp->v_vflag & VV_ROOT ? 0 : ENOTTY;
+        if (!error) {
+            xm = enter(vp);
+            xtfs_info(xm->v, &i);
+            leave(xm);
+            bzero(name, sizeof *name);
+            strlcpy(name->name, i.name, sizeof name->name);
+        }
+        VOP_UNLOCK(vp);
+        return error;
+    }
+    if (strnlen(name->name, sizeof name->name) == sizeof name->name) return EINVAL;
+    error = vn_start_write(vp, &mp, V_WAIT | V_PCATCH);
+    if (error) return error;
+    if (vn_lock(vp, LK_EXCLUSIVE)) { vn_finished_write(mp); return EBADF; }
+    error = vp->v_vflag & VV_ROOT ? may(vp, VADMIN, ap->a_cred) : ENOTTY;
+    if (!error) {
+        xm = enter(vp);
+        int e = xtfs_set_name(xm->v, name->name);
+        if (!e) e = xtfs_commit(xm->v);
+        leave(xm);
+        error = xtfs_errno(e);
+    }
+    VOP_UNLOCK(vp);
+    vn_finished_write(mp);
+    return error;
+}
 
 static int xv_setattr(struct vop_setattr_args *ap) {
     struct vnode *vp = ap->a_vp;
@@ -645,6 +685,7 @@ struct vop_vector xtfs_vnodeops = {
     .vop_getattr = xv_getattr,
     .vop_getpages = xv_getpages,
     .vop_inactive = xv_inactive,
+    .vop_ioctl = xv_ioctl,
     .vop_lookup = vfs_cache_lookup,
     .vop_mkdir = xv_mkdir,
     .vop_open = xv_open,
