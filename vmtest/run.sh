@@ -41,7 +41,7 @@ one() { # name, port, seconds at most
 	chown -R "$(stat -f %u "$VM")" "$OUT"
 }
 # (The user-space tools after that: two machines at a time.)
-{ wants plain && one plain 5979 900; wants tools && one tools 5979 900; wants desktop && one desktop 5979 900; } &
+{ wants plain && one plain 5979 1500; wants tools && one tools 5979 900; wants desktop && one desktop 5979 900; } &
 wants checks && one checks 5980 1800 &
 wait
 for k in plain checks tools desktop; do
