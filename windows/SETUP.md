@@ -1,7 +1,7 @@
 # The installer for Windows: a first try, step by step
 
 `xtfs-setup.exe` puts XTFS on a Windows computer: XTFS sticks open as drives when they're plugged
-in, and an icon by the clock closes them. **Version 1.0 opened a stick twice on Windows, as two drives; 1.1 fixed that. 1.2 hides Windows's own empty drive and has not run there yet.**
+in, and an icon by the clock closes them. **Version 1.0 opened a stick twice on Windows, as two drives; 1.1 fixed that. 1.2 hides Windows's own empty drive, and has opened a stick on one Windows computer.**
 Try it with a stick whose files you have somewhere else.
 
 64-bit Windows 10 or 11, and an administrator's password.
@@ -66,6 +66,14 @@ Try it with a stick whose files you have somewhere else.
 - Windows gives the stick a drive letter of its own, empty, since it can't read it. While the XTFS
   drive is open that one is hidden; for a moment after plugging in, and after closing, it shows. If
   Windows offers to format it, say no.
+- A stick set up with a GPT partition of XTFS's own type gets no such letter, and no question
+  whether to format it. On FreeBSD (this erases the stick; `da0` is an example):
+
+      gpart create -s gpt da0
+      gpart add -a 1m -t '!f355a792-b5bb-4611-9349-884e4cbbdacb' da0
+      newfs_xtfs -L Stick -u 1001 /dev/da0p1
+
+  `xtfs format N` on Windows still uses a stick whole, without partitions.
 - After XTFS was ended by force that letter stays away until the stick is plugged in again.
 - The setup program and the icon speak Korean on a Korean Windows; the typed commands are English.
 - WinFsp inside it is GPLv3: give the installer to others only together with the note where
