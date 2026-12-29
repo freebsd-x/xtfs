@@ -228,6 +228,56 @@ unsigned windisk_list(struct windisk_info *out, unsigned most) {
     return n;
 }
 
+/* The letter Windows's list has for the volume `name` (without its last backslash), or 0. */
+static wchar_t letter_of(const wchar_t *name) {
+    wchar_t root[MAX_PATH + 2], paths[512];
+    DWORD got;
+    swprintf(root, MAX_PATH + 2, L"%ls\\", name);
+    if (!GetVolumePathNamesForVolumeNameW(root, paths, 512, &got)) return 0;
+    for (const wchar_t *p = paths; *p; p += wcslen(p) + 1)
+        if (p[0] >= L'A' && p[0] <= L'Z' && p[1] == L':' && p[2] == L'\\' && !p[3]) return p[0];
+    return 0;
+}
+
+uint32_t windisk_letters(void) {
+    wchar_t name[MAX_PATH];
+    uint32_t is = GetLogicalDrives();
+    const HANDLE find = FindFirstVolumeW(name, MAX_PATH);
+    if (find == INVALID_HANDLE_VALUE) return is;
+    do {
+        const size_t n = wcslen(name);
+        if (n && name[n - 1] == L'\\') name[n - 1] = 0;
+        const wchar_t c = letter_of(name);
+        if (c) is |= 1u << (c - L'A');
+    } while (FindNextVolumeW(find, name, MAX_PATH));
+    FindVolumeClose(find);
+    return is;
+}
+
+/* What a letter leads to now; 0: nothing (or more than fits). */
+static int leads_to(wchar_t letter, wchar_t device[64]) {
+    const wchar_t name[] = {letter, L':', 0};
+    return QueryDosDeviceW(name, device, 64) != 0;
+}
+
+void windisk_hide(struct windisk *d) {
+    wchar_t now[64];
+    for (unsigned k = 0; k < d->n_letters; ++k) {
+        const wchar_t name[] = {d->letters[k].letter, L':', 0};
+        if (leads_to(name[0], now) && !wcscmp(now, d->letters[k].device))
+            DefineDosDeviceW(DDD_REMOVE_DEFINITION | DDD_RAW_TARGET_PATH | DDD_EXACT_MATCH_ON_REMOVE, name, now);
+    }
+}
+
+void windisk_show(struct windisk *d) {
+    wchar_t now[64];
+    for (unsigned k = 0; k < d->n_letters && !d->gone; ++k) {      /* (one that's gone has none, and its letter may be another's) */
+        const wchar_t name[] = {d->letters[k].letter, L':', 0};
+        if (!leads_to(name[0], now) && GetLastError() == ERROR_FILE_NOT_FOUND) DefineDosDeviceW(DDD_RAW_TARGET_PATH, name, d->letters[k].device);
+    }
+    d->n_letters = 0;
+}
+
 /* Windows's own volumes on the disk are shut, or it wouldn't let us write there. */
 static const wchar_t *shut(struct windisk *d, unsigned disk, uint64_t start, uint64_t bytes) {
     wchar_t name[MAX_PATH];
@@ -265,6 +315,9 @@ static const wchar_t *shut(struct windisk *d, unsigned disk, uint64_t start, uin
         }
         ask(h, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0);
         d->locked[d->n_locked++] = h;
+        /* (Its device is asked for by the volume's own name, "\\\\?\\" cut off: the letter may be hidden still.) */
+        const wchar_t c = letter_of(name);
+        if (c && n > 4 && QueryDosDeviceW(name + 4, d->letters[d->n_letters].device, 64)) d->letters[d->n_letters++].letter = c;
     } while (FindNextVolumeW(find, name, MAX_PATH));
     FindVolumeClose(find);
     return bad;

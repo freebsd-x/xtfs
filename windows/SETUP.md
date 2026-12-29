@@ -1,7 +1,7 @@
 # The installer for Windows: a first try, step by step
 
 `xtfs-setup.exe` puts XTFS on a Windows computer: XTFS sticks open as drives when they're plugged
-in, and an icon by the clock closes them. **Version 1.0 ran on Windows once and opened a stick twice, as two drives; 1.1 has that fixed and has not run there yet.**
+in, and an icon by the clock closes them. **Version 1.0 opened a stick twice on Windows, as two drives; 1.1 fixed that. 1.2 hides Windows's own empty drive and has not run there yet.**
 Try it with a stick whose files you have somewhere else.
 
 64-bit Windows 10 or 11, and an administrator's password.
@@ -63,8 +63,10 @@ Try it with a stick whose files you have somewhere else.
 
 - A stick closed by the icon is opened again only after it was pulled out.
 - The setup file isn't signed, so Windows warns about it (step 1).
-- Windows still shows the stick a second time as a drive it can't read, and may offer to format
-  it. Say no.
+- Windows gives the stick a drive letter of its own, empty, since it can't read it. While the XTFS
+  drive is open that one is hidden; for a moment after plugging in, and after closing, it shows. If
+  Windows offers to format it, say no.
+- After XTFS was ended by force that letter stays away until the stick is plugged in again.
 - The setup program and the icon speak Korean on a Korean Windows; the typed commands are English.
 - WinFsp inside it is GPLv3: give the installer to others only together with the note where
   WinFsp's source is (the installed `WinFsp-License.txt` has it).

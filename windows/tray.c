@@ -3,6 +3,7 @@
  * can be pulled out (the service does that; this asks it). */
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <stdio.h>
 #include <wchar.h>
 #include "installed.h"
@@ -153,6 +154,19 @@ static LRESULT CALLBACK proc(HWND w, UINT what, WPARAM a, LPARAM b) {
         closing = 0;
         return 0;
     }
+    if (what == WM_TIMER && a == 2) {       /* Explorer hears here of what the service, which has no desktop, does */
+        static DWORD seen;
+        static int first = 1;
+        const DWORD now = GetLogicalDrives(), other = first ? 0 : now ^ seen;
+        for (int k = 0; k < 26; ++k) {
+            wchar_t root[] = L"X:\\";
+            root[0] = (wchar_t)(L'A' + k);
+            if (other >> k & 1) SHChangeNotify(now >> k & 1 ? SHCNE_DRIVEADD : SHCNE_DRIVEREMOVED, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, root, NULL);
+        }
+        seen = now;
+        first = 0;
+        return 0;
+    }
     if (what == WM_DESTROY) { Shell_NotifyIconW(NIM_DELETE, &icon); PostQuitMessage(0); return 0; }
     if (what == taskbar_made && taskbar_made) { show(w); return 0; }      /* (Explorer started again) */
     return DefWindowProcW(w, what, a, b);
@@ -174,6 +188,7 @@ int WINAPI wWinMain(HINSTANCE self, HINSTANCE before, wchar_t *line, int how) {
     const HWND w = CreateWindowExW(0, XTFS_TRAY_CLASS, L"XTFS", WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, self, NULL);
     if (!w) return 1;
     show(w);
+    SetTimer(w, 2, 1000, NULL);
     while (GetMessageW(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
     return 0;
 }

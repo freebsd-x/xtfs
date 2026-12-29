@@ -7,6 +7,7 @@
  * /S: without questions (and without a word at the end). */
 #include <windows.h>
 #include <sddl.h>
+#include <tlhelp32.h>
 #include <shellapi.h>
 #include <stdio.h>
 #include <wchar.h>
@@ -125,23 +126,61 @@ static const wchar_t *stop_service(int gone) {
     const SC_HANDLE m = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS);
     if (!m) return why(T(L"Windows's list of services can't be opened", L"Windows의 서비스 목록을 열 수 없습니다"), GetLastError());
     const SC_HANDLE sv = OpenServiceW(m, XTFS_SERVICE, SERVICE_STOP | SERVICE_QUERY_STATUS | (gone ? DELETE : 0));
+    if (!sv && GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) bad = why(T(L"XTFS's service can't be reached", L"XTFS 서비스에 접근할 수 없습니다"), GetLastError());
     memset(&s, 0, sizeof s);
     if (sv) {
         ControlService(sv, SERVICE_CONTROL_STOP, &s);
         for (int turn = 0; turn < 400 && QueryServiceStatus(sv, &s) && s.dwCurrentState != SERVICE_STOPPED; ++turn) Sleep(100);
-        if (gone && s.dwCurrentState != SERVICE_STOPPED) {      /* (it's to go in any case; its drives close by themselves once it's gone) */
+        if (s.dwCurrentState != SERVICE_STOPPED) {              /* (it had 40 seconds; its drives close by themselves once it's gone) */
             SERVICE_STATUS_PROCESS p;
             DWORD got;
             const HANDLE h = QueryServiceStatusEx(sv, SC_STATUS_PROCESS_INFO, (BYTE *)&p, sizeof p, &got) && p.dwProcessId ? OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, p.dwProcessId) : NULL;
             if (h) { TerminateProcess(h, 1); WaitForSingleObject(h, 5000); CloseHandle(h); Sleep(3000); }
             for (int turn = 0; turn < 50 && QueryServiceStatus(sv, &s) && s.dwCurrentState != SERVICE_STOPPED; ++turn) Sleep(100);
         }
-        if (!gone && s.dwCurrentState != SERVICE_STOPPED) bad = T(L"XTFS's service didn't stop: a drive of it is busy. Close the programs that use the stick, and start this again.", L"XTFS 서비스가 멈추지 않았습니다. 드라이브가 사용 중입니다. USB 메모리를 쓰는 프로그램을 닫고 다시 시작하세요.");
-        else if (gone && !DeleteService(sv) && GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE) bad = why(T(L"The service couldn't be removed", L"서비스를 제거하지 못했습니다"), GetLastError());
+        if (gone && !DeleteService(sv) && GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE) bad = why(T(L"The service couldn't be removed", L"서비스를 제거하지 못했습니다"), GetLastError());
         CloseServiceHandle(sv);
     }
     CloseServiceHandle(m);
     return bad;
+}
+
+/* Our own programs, by the files in XTFS's folder, that still run; with `end` they're ended. */
+static unsigned ours_running(int end) {
+    static const wchar_t *const names[] = {L"xtfs.exe", L"xtfs-tray.exe"};
+    wchar_t mine[MAX_PATH + 32], is[MAX_PATH + 32];
+    PROCESSENTRY32W p;
+    unsigned n = 0;
+    const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (all == INVALID_HANDLE_VALUE) return 0;
+    p.dwSize = sizeof p;
+    for (BOOL more = Process32FirstW(all, &p); more; more = Process32NextW(all, &p))
+        for (int k = 0; k < 2; ++k) {
+            DWORD size = MAX_PATH + 32;
+            if (_wcsicmp(p.szExeFile, names[k])) continue;
+            const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | (end ? PROCESS_TERMINATE : 0), FALSE, p.th32ProcessID);
+            if (!h) continue;
+            path_of(mine, names[k]);
+            if (QueryFullProcessImageNameW(h, 0, is, &size) && !_wcsicmp(is, mine)) {
+                ++n;
+                if (end) { TerminateProcess(h, 1); WaitForSingleObject(h, 5000); }
+            }
+            CloseHandle(h);
+        }
+    CloseHandle(all);
+    return n;
+}
+
+/* The service is stopped by now, and its drives close by themselves: they get a while. One that
+ * hangs, or was opened by hand in a window, is ended only with a yes. 0: go on. */
+static const wchar_t *end_ours(void) {
+    for (int turn = 0; turn < 100; ++turn) { if (!ours_running(0)) return NULL; Sleep(100); }
+    if (!quiet && MessageBoxW(NULL, T(L"An XTFS drive is still open and doesn't close by itself.\n\nClose the files and windows that use the stick. Then press OK, and XTFS is ended. What was written in the last seconds may be missing on the stick.",
+                                     L"XTFS 드라이브가 아직 열려 있고 저절로 닫히지 않습니다.\n\nUSB 메모리를 쓰는 파일과 창을 닫은 뒤 확인을 누르면 XTFS를 끝냅니다. 마지막 몇 초 동안 쓴 내용은 USB 메모리에 없을 수 있습니다."),
+                            L"XTFS", MB_OKCANCEL | MB_ICONWARNING | MB_SETFOREGROUND) != IDOK) return T(L"Nothing was changed: an XTFS drive is still open.", L"XTFS 드라이브가 아직 열려 있어 아무것도 바꾸지 않았습니다.");
+    if (quiet) return L"";
+    ours_running(1);
+    return ours_running(0) ? T(L"XTFS can't be ended. Pull the stick out, start Windows again, and start this once more.", L"XTFS를 끝낼 수 없습니다. USB 메모리를 뽑고 Windows를 다시 시작한 뒤 이 프로그램을 다시 실행하세요.") : NULL;
 }
 
 static const wchar_t *start_service(void) {
@@ -226,7 +265,7 @@ static int install(void) {
             L"설정 > 앱에서 다시 제거할 수 있습니다. 계속할까요?"), L"XTFS", MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND) != IDOK) return 1;
     if (!CreateDirectoryW(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) { show(why(T(L"The folder for XTFS couldn't be made", L"XTFS 폴더를 만들지 못했습니다"), GetLastError()), MB_ICONERROR); return 1; }
     close_tray();
-    if ((bad = stop_service(0)) || (bad = winfsp(&restart))
+    if ((bad = stop_service(0)) || (bad = end_ours()) || (bad = winfsp(&restart))
         || (bad = put(L"xtfs.exe", c_xtfs, c_xtfs_end)) || (bad = put(L"xtfs-tray.exe", c_tray, c_tray_end))
         || (bad = put(L"LICENSE.txt", c_license, c_license_end)) || (bad = put(L"WinFsp-License.txt", c_winfsp_license, c_winfsp_license_end))) { resume_service(); show(bad, MB_ICONERROR); return 1; }
     path_of(path, L"uninstall.exe");
@@ -246,6 +285,13 @@ static int install(void) {
     return 0;
 }
 
+/* Taking it off: the same, before the service's entry goes, so that a "no" leaves all as it was. */
+static const wchar_t *end_ours_first(void) {
+    const wchar_t *bad = stop_service(0);
+    if (!bad && (bad = end_ours())) resume_service();
+    return bad;
+}
+
 static int uninstall(void) {
     static const wchar_t *const files[] = {L"xtfs.exe", L"xtfs-tray.exe", L"LICENSE.txt", L"WinFsp-License.txt", L"winfsp.msi", L"xtfs.log", L"xtfs.old.log"};
     wchar_t path[MAX_PATH + 32], sys[MAX_PATH], cmd[MAX_PATH + 16], line[3 * MAX_PATH + 160];
@@ -255,7 +301,7 @@ static int uninstall(void) {
     PROCESS_INFORMATION pi;
     if (!quiet && MessageBoxW(NULL, T(L"Take XTFS off this computer?\n\nXTFS sticks won't open here any more. What's on them stays as it is.", L"이 컴퓨터에서 XTFS를 제거할까요?\n\n이 컴퓨터에서는 XTFS USB 메모리가 더 이상 열리지 않습니다. 그 안의 파일은 그대로 남습니다."), L"XTFS", MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND) != IDOK) return 1;
     close_tray();
-    if ((bad = stop_service(1))) { show(bad, MB_ICONERROR); return 1; }
+    if ((bad = end_ours_first()) || (bad = stop_service(1))) { show(bad, MB_ICONERROR); return 1; }
     if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, RUN_KEY, 0, KEY_SET_VALUE, &k)) { RegDeleteValueW(k, L"XTFS"); RegCloseKey(k); }
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY);
     for (unsigned i = 0; i < sizeof files / sizeof *files; ++i) { path_of(path, files[i]); if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND) MoveFileExW(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT); }   /* (in use still: gone when Windows starts next) */

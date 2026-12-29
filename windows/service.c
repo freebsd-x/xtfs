@@ -96,7 +96,7 @@ static void look(struct watch *w, const struct watch_ops *o) {
     unsigned m = 0;
     for (unsigned k = 0; k < n && m < 64; ++k)
         if (i[k].xtfs) there[m++] = (struct watch_id){i[k].disk, i[k].partition};
-    watch_seen(w, there, m, GetLogicalDrives(), o);
+    watch_seen(w, there, m, windisk_letters(), o);
 }
 
 static void tell(DWORD state, DWORD wait) {

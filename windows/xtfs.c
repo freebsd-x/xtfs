@@ -37,7 +37,9 @@ static BOOL WINAPI on_ctrl(DWORD kind) {
     return TRUE;
 }
 
+static struct windisk *serving;
 static void ready(wchar_t letter) {
+    if (held) windisk_hide(serving);
     if (held) wprintf(L"  it's drive %lc:\n", letter); else wprintf(L"It's drive %lc: now. Ctrl+C closes it.\n", letter);
     fflush(stdout);
 }
@@ -82,9 +84,11 @@ static int do_mount(const wchar_t *which, wchar_t letter, int read_only, HANDLE 
     stopped = CreateEventW(NULL, TRUE, FALSE, NULL);
     SetConsoleCtrlHandler(on_ctrl, TRUE);
     if (held) { wprintf(L"  %ls\n", d.what); fflush(stdout); }
+    serving = &d;
     bad = winfs_serve(v, &d, letter, stop, ready);
     if (d.gone || read_only) { xtfs_abandon(v); e = 0; } else e = xtfs_unmount(v);
     windisk_close(&d);
+    windisk_show(&d);
     if (bad) fail(which, bad); else if (e) fail_e(which, e); else wprintf(L"Closed. The stick can be pulled out.\n");
     fflush(stdout);
     SetEvent(stopped);

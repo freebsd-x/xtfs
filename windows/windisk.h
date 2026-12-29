@@ -11,6 +11,8 @@ struct windisk {
     int is_device, gone;                    /* gone: it was pulled out (by which Windows error it was seen) */
     HANDLE locked[16];                      /* Windows's own volumes on it, held shut */
     unsigned n_locked;
+    struct { wchar_t letter, device[64]; } letters[16];  /* the letters Windows gave those, and what they lead to */
+    unsigned n_letters;
     wchar_t what[128];                      /* to tell the person which it is */
 };
 
@@ -33,6 +35,14 @@ void windisk_close(struct windisk *d);
 void windisk_ask(struct windisk *d);
 /* Something about the disks and the cards in their readers, to compare: it changes when one comes or goes. */
 unsigned long long windisk_mark(void);
+/* The drive letters that aren't free (bit 0: A): those one sees, and those hidden here. */
+uint32_t windisk_letters(void);
+/* Windows gives a stick a letter though it can't read it: an empty drive that asks to be formatted.
+ * It isn't shown while the stick is open as a drive of ours. Only the name goes, for now: Windows
+ * itself goes on keeping that letter for it, and gives it again when the stick is plugged in again.
+ * (Of use only to a program of Windows's own account, as the service is.) */
+void windisk_hide(struct windisk *d);
+void windisk_show(struct windisk *d);
 /* What went wrong, with Windows's own number for it (looked up, it says more). When the
  * number says an administrator is needed and this window isn't one's: how to open one. */
 const wchar_t *windisk_why(const wchar_t *what, unsigned long error);
