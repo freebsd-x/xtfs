@@ -135,6 +135,16 @@ n=0; while [ $n -lt 20 ]; do
 done
 step "ok    20 unmounted by hand at the same moment"
 ok "fsck after them"             /b/fsck_xtfs /dev/$M
+# Gone while folders are renamed and looked up from inside.
+n=0; while [ $n -lt 30 ]; do
+	n=$((n + 1)); mt /dev/$M /x || step "WRONG mount $n of 30"
+	/b/racetest -p /x 3 > /dev/null 2>&1 & R=$!
+	sleep 1.$((n % 10))$((n * 7 % 10)); mdconfig -d -o force -u $M; wait $R
+	closed || { step "WRONG still mounted, $n of 30"; umount -f /x; }
+	M=$(mdconfig -a -t vnode -f $I)
+done
+step "ok    30 pulled out while folders were renamed"
+ok "fsck after those"            /b/fsck_xtfs /dev/$M
 mdconfig -d -u $M
 # Not XTFS, and one that's broken: said so, and nothing worse.
 dd if=/dev/random of=/junk bs=1m count=40 2>/dev/null; J=$(mdconfig -a -t vnode -f /junk)

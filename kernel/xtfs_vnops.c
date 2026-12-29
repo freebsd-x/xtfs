@@ -378,14 +378,35 @@ static int look(struct vnode *dvp, const struct componentname *c, xtfs_node **n)
     return xtfs_errno(e);
 }
 
-/* The directory a directory is in. (By the node: its parent may change while dvp isn't locked.) */
-static int above(struct mount *mp, void *arg, int lkflags, struct vnode **vpp) {
-    struct xm *xm = XM(mp);
-    xtfs_node *n = arg, *p;
-    sx_xlock(&xm->lock);
-    p = xtfs_parent(n);
-    sx_xunlock(&xm->lock);
-    return p ? xtfs_vnode(mp, p, lkflags, vpp) : ENOENT;
+/* The directory a directory is in: as vn_vget_ino does it, dvp let go meanwhile. The mount is held
+ * all that time, and nothing of the volume is kept past it: a stick pulled out is unmounted under
+ * whoever waits here, and its volume freed. */
+static int above(struct vnode *dvp, int lkflags, struct vnode **vpp) {
+    struct mount *mp = dvp->v_mount;
+    const int how = VOP_ISLOCKED(dvp);
+    int error;
+    if (vfs_busy(mp, MBF_NOWAIT) != 0) {
+        vfs_ref(mp);
+        VOP_UNLOCK(dvp);
+        error = vfs_busy(mp, 0);
+        vn_lock(dvp, how | LK_RETRY);
+        vfs_rel(mp);
+        if (error) return ENOENT;
+        if (VN_IS_DOOMED(dvp)) { vfs_unbusy(mp); return ENOENT; }
+    }
+    struct xm *xm = enter(dvp);
+    xtfs_node *p = xtfs_parent(XN(dvp)->n);
+    leave(xm);
+    VOP_UNLOCK(dvp);
+    error = p ? xtfs_vnode(mp, p, lkflags, vpp) : ENOENT;
+    vfs_unbusy(mp);
+    if (error || *vpp != dvp) vn_lock(dvp, how | LK_RETRY);
+    if (VN_IS_DOOMED(dvp)) {
+        if (!error) { if (*vpp == dvp) vunref(dvp); else vput(*vpp); }
+        *vpp = NULL;
+        return ENOENT;
+    }
+    return error;
 }
 
 static int xv_lookup(struct vop_cachedlookup_args *ap) {
@@ -402,13 +423,7 @@ static int xv_lookup(struct vop_cachedlookup_args *ap) {
         return 0;
     }
     if (c->cn_flags & ISDOTDOT) {
-        struct xm *xm = enter(dvp);
-        n = xtfs_ref(XN(dvp)->n);                       /* (dvp is unlocked for a while) */
-        leave(xm);
-        error = vn_vget_ino_gen(dvp, above, n, c->cn_lkflags, ap->a_vpp);
-        sx_xlock(&xm->lock);
-        xtfs_put(n);
-        sx_xunlock(&xm->lock);
+        error = above(dvp, c->cn_lkflags, ap->a_vpp);
         if (!error && (c->cn_flags & MAKEENTRY)) cache_enter(dvp, *ap->a_vpp, c);
         return error;
     }
@@ -534,7 +549,7 @@ out:
     return error;
 }
 
-static int xv_rename(struct vop_rename_args *ap) {
+static int rename_held(struct vop_rename_args *ap) {
     struct vnode *fdvp = ap->a_fdvp, *fvp = ap->a_fvp, *tdvp = ap->a_tdvp, *tvp = ap->a_tvp;
     struct componentname *f = ap->a_fcnp, *t = ap->a_tcnp;
     bool locked = false;
@@ -586,6 +601,25 @@ out:
     vrele(fdvp);
     vrele(fvp);
     return error;
+}
+
+/* Only tdvp and tvp are locked: the mount is held, or a stick pulled out would be unmounted, and the
+ * others' own parts freed, while they're looked at. Being unmounted now, it's tried again: it may
+ * stay (files are in use), or be gone then. */
+static int xv_rename(struct vop_rename_args *ap) {
+    struct vnode *fdvp = ap->a_fdvp, *fvp = ap->a_fvp, *tdvp = ap->a_tdvp, *tvp = ap->a_tvp;
+    struct mount *mp = tdvp->v_mount;
+    if (vfs_busy(mp, MBF_NOWAIT) == 0) {
+        const int error = rename_held(ap);
+        vfs_unbusy(mp);
+        return error;
+    }
+    if (tdvp == tvp) vrele(tdvp); else vput(tdvp);
+    if (tvp) vput(tvp);
+    vrele(fdvp);
+    vrele(fvp);
+    pause("xtfsren", MAX(hz / 50, 1));
+    return ERELOOKUP;
 }
 
 /* Offsets: 0 is ".", 1 "..", the rest the library's (32 at least). */

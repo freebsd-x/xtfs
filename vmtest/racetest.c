@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: MIT
  * Several processes at once on the same few names in a folder: made, written, mapped, renamed over
  * each other, listed, removed. It's for the locks: it ends, and what each of them reads is whole.
- *   racetest folder seconds */
+ *   racetest folder seconds
+ * Or, for a disk that's pulled out meanwhile: folders made and renamed from one to another, and
+ * looked up from inside, whatever comes of it. The kernel has to live through it.
+ *   racetest -p folder seconds */
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -70,13 +73,29 @@ static void one(void) {
     ++done;
 }
 
+/* (New folders all the time: what was looked up before is found without asking the driver.) */
+static void pulled(void) {
+    char a[64], b[64], up[80];
+    struct stat st;
+    snprintf(a, sizeof a, "d%ld/%ld", random() % DIRS, random() % NAMES);
+    snprintf(b, sizeof b, "d%ld/%ld", random() % DIRS, random() % NAMES);
+    snprintf(up, sizeof up, "%s/..", a);
+    if (random() % 2) mkdir(a, 0755);
+    if (random() % 2) rename(a, b);
+    stat(up, &st);
+    if (random() % 4 == 0) rmdir(b);
+}
+
 int main(int argc, char **argv) {
+    const int pull = argc == 4 && strcmp(argv[1], "-p") == 0;
+    if (pull) { ++argv; --argc; }
     if (argc != 3 || chdir(argv[1]) != 0) err(2, "usage: racetest folder seconds");
     for (int i = 0; i < DIRS; ++i) { char d[8]; snprintf(d, sizeof d, "d%d", i); mkdir(d, 0755); }
     const time_t end = time(NULL) + atoi(argv[2]);
     for (int w = 0; w < WHO; ++w)
         if (fork() == 0) {
             srandom((unsigned)(w + 1) * 7919u);
+            if (pull) { while (time(NULL) < end) pulled(); _exit(0); }
             while (time(NULL) < end) one();
             _exit(done < 100);                          /* (stuck, or nearly) */
         }
