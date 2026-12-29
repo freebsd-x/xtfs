@@ -8,7 +8,7 @@
 struct windisk {
     HANDLE h;
     uint64_t start, bytes;                  /* of the partition on its disk; an image: 0 and all */
-    int is_device, gone;                    /* gone: it was pulled out */
+    int is_device, gone;                    /* gone: it was pulled out (by which Windows error it was seen) */
     HANDLE locked[16];                      /* Windows's own volumes on it, held shut */
     unsigned n_locked;
     wchar_t what[128];                      /* to tell the person which it is */

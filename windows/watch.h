@@ -34,6 +34,12 @@ struct watch_ops {
 
 struct watch { struct watch_slot s[WATCH_MAX]; };
 
+/* Whether a disk may hold a volume as a whole, going by where its partitions start: only if it
+ * has none. For one that has none Windows makes one up, from the disk's very start: the same
+ * space again, not a volume of its own (opened twice, each would write over the other). And
+ * where there are real ones, what looks like a volume of the whole disk is left from before them. */
+int watch_whole(const uint64_t *starts, unsigned n);
+
 /* The XTFS volumes there are now, and the drive letters in use (bit 0: A). */
 void watch_seen(struct watch *w, const struct watch_id *there, unsigned n, uint32_t letters, const struct watch_ops *o);
 /* A slot's program ended. Look at the disks again afterwards (watch_seen). */

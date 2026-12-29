@@ -81,6 +81,7 @@ static int do_mount(const wchar_t *which, wchar_t letter, int read_only, HANDLE 
     stop = given_stop ? given_stop : CreateEventW(NULL, TRUE, FALSE, NULL);
     stopped = CreateEventW(NULL, TRUE, FALSE, NULL);
     SetConsoleCtrlHandler(on_ctrl, TRUE);
+    if (held) { wprintf(L"  %ls\n", d.what); fflush(stdout); }
     bad = winfs_serve(v, &d, letter, stop, ready);
     if (d.gone || read_only) { xtfs_abandon(v); e = 0; } else e = xtfs_unmount(v);
     windisk_close(&d);

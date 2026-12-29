@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "windisk.h"
+#include "watch.h"
 #include <winioctl.h>
 #include <ntddscsi.h>
 #include <shlobj.h>
@@ -62,7 +63,7 @@ static int move(struct windisk *d, uint64_t block, uint32_t count, void *p, int 
         DWORD got = 0;
         OVERLAPPED o = {.Offset = (DWORD)at, .OffsetHigh = (DWORD)(at >> 32)};
         const BOOL ok = write ? WriteFile(d->h, b, want, &got, &o) : ReadFile(d->h, b, want, &got, &o);
-        if (!ok || !got) { if (!ok && gone_error(GetLastError())) d->gone = 1; return 1; }
+        if (!ok || !got) { if (!ok) { const DWORD e = GetLastError(); if (gone_error(e)) d->gone = (int)e; } return 1; }
         b += got; at += got; left -= got;
     }
     return 0;
@@ -74,7 +75,7 @@ static int w_flush(void *c) {
     struct windisk *d = c;
     if (FlushFileBuffers(d->h)) return 0;
     const DWORD e = GetLastError();
-    if (gone_error(e)) d->gone = 1;
+    if (gone_error(e)) d->gone = (int)e;
     /* (Not every stick knows the command. One that doesn't has no cache it tells of.) */
     return !(d->is_device && (e == ERROR_INVALID_FUNCTION || e == ERROR_NOT_SUPPORTED));
 }
@@ -107,7 +108,9 @@ static int answers(HANDLE h, ULONG *cards) {
 
 void windisk_ask(struct windisk *d) {
     ULONG cards;
-    if (d->is_device && !answers(d->h, &cards) && gone_error(GetLastError())) d->gone = 1;
+    if (!d->is_device || answers(d->h, &cards)) return;
+    const DWORD e = GetLastError();
+    if (gone_error(e)) d->gone = (int)e;
 }
 
 /* A card put into a reader that's in already is no new disk, and Windows tells nobody but
@@ -183,6 +186,14 @@ static void peek(HANDLE h, struct windisk_info *i) {
     xtfs_abandon(v);
 }
 
+/* Where the partitions with a number start; how many. */
+static unsigned starts_of(const DRIVE_LAYOUT_INFORMATION_EX *l, uint64_t at[128]) {
+    unsigned n = 0;
+    for (DWORD p = 0; p < l->PartitionCount && n < 128; ++p)
+        if (l->PartitionEntry[p].PartitionNumber && l->PartitionEntry[p].PartitionLength.QuadPart > 0) at[n++] = (uint64_t)l->PartitionEntry[p].StartingOffset.QuadPart;
+    return n;
+}
+
 unsigned windisk_list(struct windisk_info *out, unsigned most) {
     unsigned n = 0;
     DRIVE_LAYOUT_INFORMATION_EX *l = malloc(LAYOUT);
@@ -195,8 +206,12 @@ unsigned windisk_list(struct windisk_info *out, unsigned most) {
             describe(h, k, &whole);
             whole.bytes = (uint64_t)size.Length.QuadPart;
             out[n] = whole;
-            peek(h, &out[n++]);
-            if (ask(h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, NULL, 0, l, LAYOUT))
+            uint64_t at[128];
+            const int parts = ask(h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, NULL, 0, l, LAYOUT);
+            const int one = !parts || watch_whole(at, starts_of(l, at));
+            if (one) peek(h, &out[n]);
+            ++n;
+            if (parts && !one)
                 for (DWORD p = 0; p < l->PartitionCount && n < most; ++p) {
                     const PARTITION_INFORMATION_EX *e = &l->PartitionEntry[p];
                     if (!e->PartitionNumber || e->PartitionLength.QuadPart <= 0) continue;
@@ -222,7 +237,8 @@ static const wchar_t *shut(struct windisk *d, unsigned disk, uint64_t start, uin
     do {
         const size_t n = wcslen(name);
         if (n && name[n - 1] == L'\\') name[n - 1] = 0;     /* (with it, it's the root directory) */
-        const HANDLE h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        /* (Asked where it is without a right to it: that's answered also of one that another holds shut.) */
+        HANDLE h = CreateFileW(name, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
         if (h == INVALID_HANDLE_VALUE) continue;
         union { VOLUME_DISK_EXTENTS e; uint8_t room[sizeof(VOLUME_DISK_EXTENTS) + 31 * sizeof(DISK_EXTENT)]; } x;
         int here = 0;
@@ -232,9 +248,18 @@ static const wchar_t *shut(struct windisk *d, unsigned disk, uint64_t start, uin
                 here |= e[i].DiskNumber == disk && (uint64_t)e[i].StartingOffset.QuadPart < start + bytes
                      && (uint64_t)e[i].StartingOffset.QuadPart + (uint64_t)e[i].ExtentLength.QuadPart > start;
         }
-        if (!here) { CloseHandle(h); continue; }
-        if (d->n_locked == 16 || !ask(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0)) {
-            CloseHandle(h);
+        CloseHandle(h);
+        if (!here) continue;
+        /* Windows looks at a stick that just came, and Explorer asks whether to format it: a while. */
+        int ours = 0;
+        for (int turn = 0; d->n_locked < 16 && !ours && turn < 40; ++turn) {
+            if (turn) Sleep(250);
+            h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            ours = ask(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0);
+            if (!ours) CloseHandle(h);
+        }
+        if (!ours) {
             bad = L"it's in use: close the programs and windows that show it, and try again";
             break;
         }
@@ -289,8 +314,14 @@ const wchar_t *windisk_open(struct windisk *d, struct xtfs_io *io, const wchar_t
         else if (!g.Geometry.BytesPerSector || XTFS_BLOCK % g.Geometry.BytesPerSector) bad = L"its sectors are too large";
         else if (write && i.system) bad = L"Windows is on that disk";
         else if (for_format && !i.removable) bad = L"only a USB stick or a memory card is formatted";
-        else if (!part) d->bytes = (uint64_t)size.Length.QuadPart;
-        else {
+        else if (!part) {
+            uint64_t at[128];
+            DRIVE_LAYOUT_INFORMATION_EX *l = malloc(LAYOUT);
+            d->bytes = (uint64_t)size.Length.QuadPart;
+            if (!for_format && (!l || (ask(d->h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, NULL, 0, l, LAYOUT) && !watch_whole(at, starts_of(l, at)))))
+                bad = L"it has partitions: say which one, as 1:2 (see: xtfs list)";
+            free(l);
+        } else {
             DRIVE_LAYOUT_INFORMATION_EX *l = malloc(LAYOUT);
             if (l && ask(d->h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, NULL, 0, l, LAYOUT))
                 for (DWORD p = 0; p < l->PartitionCount; ++p)

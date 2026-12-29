@@ -3,7 +3,7 @@
 #ifndef XTFS_WINDOWS_INSTALLED_H
 #define XTFS_WINDOWS_INSTALLED_H
 #include <windows.h>
-#define XTFS_VERSION L"1.0"
+#define XTFS_VERSION L"1.1"
 #define XTFS_SERVICE L"XTFS"
 #define XTFS_TRAY_CLASS L"XTFS-tray"
 /* Asked of the service (ControlService); whoever sits at the computer may. */

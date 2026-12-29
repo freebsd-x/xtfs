@@ -124,12 +124,19 @@ static const wchar_t *stop_service(int gone) {
     const wchar_t *bad = NULL;
     const SC_HANDLE m = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS);
     if (!m) return why(T(L"Windows's list of services can't be opened", L"Windows의 서비스 목록을 열 수 없습니다"), GetLastError());
-    const SC_HANDLE sv = OpenServiceW(m, XTFS_SERVICE, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
+    const SC_HANDLE sv = OpenServiceW(m, XTFS_SERVICE, SERVICE_STOP | SERVICE_QUERY_STATUS | (gone ? DELETE : 0));
     memset(&s, 0, sizeof s);
     if (sv) {
         ControlService(sv, SERVICE_CONTROL_STOP, &s);
         for (int turn = 0; turn < 400 && QueryServiceStatus(sv, &s) && s.dwCurrentState != SERVICE_STOPPED; ++turn) Sleep(100);
-        if (s.dwCurrentState != SERVICE_STOPPED) bad = T(L"XTFS's service didn't stop: a drive of it is busy. Close the programs that use the stick, and start this again.", L"XTFS 서비스가 멈추지 않았습니다. 드라이브가 사용 중입니다. USB 메모리를 쓰는 프로그램을 닫고 다시 시작하세요.");
+        if (gone && s.dwCurrentState != SERVICE_STOPPED) {      /* (it's to go in any case; its drives close by themselves once it's gone) */
+            SERVICE_STATUS_PROCESS p;
+            DWORD got;
+            const HANDLE h = QueryServiceStatusEx(sv, SC_STATUS_PROCESS_INFO, (BYTE *)&p, sizeof p, &got) && p.dwProcessId ? OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, p.dwProcessId) : NULL;
+            if (h) { TerminateProcess(h, 1); WaitForSingleObject(h, 5000); CloseHandle(h); Sleep(3000); }
+            for (int turn = 0; turn < 50 && QueryServiceStatus(sv, &s) && s.dwCurrentState != SERVICE_STOPPED; ++turn) Sleep(100);
+        }
+        if (!gone && s.dwCurrentState != SERVICE_STOPPED) bad = T(L"XTFS's service didn't stop: a drive of it is busy. Close the programs that use the stick, and start this again.", L"XTFS 서비스가 멈추지 않았습니다. 드라이브가 사용 중입니다. USB 메모리를 쓰는 프로그램을 닫고 다시 시작하세요.");
         else if (gone && !DeleteService(sv) && GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE) bad = why(T(L"The service couldn't be removed", L"서비스를 제거하지 못했습니다"), GetLastError());
         CloseServiceHandle(sv);
     }
@@ -251,7 +258,7 @@ static int uninstall(void) {
     if ((bad = stop_service(1))) { show(bad, MB_ICONERROR); return 1; }
     if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, RUN_KEY, 0, KEY_SET_VALUE, &k)) { RegDeleteValueW(k, L"XTFS"); RegCloseKey(k); }
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY);
-    for (unsigned i = 0; i < sizeof files / sizeof *files; ++i) { path_of(path, files[i]); DeleteFileW(path); }
+    for (unsigned i = 0; i < sizeof files / sizeof *files; ++i) { path_of(path, files[i]); if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND) MoveFileExW(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT); }   /* (in use still: gone when Windows starts next) */
     /* This program is in the folder too, and can't remove itself while it runs: Windows's command
      * line does it a moment later. Only this one file and the folder, if it's empty then. */
     show(T(L"XTFS is off this computer.\n\nWinFsp was left, since other programs may use it: it can be removed in Settings > Apps.", L"XTFS를 이 컴퓨터에서 제거했습니다.\n\n다른 프로그램이 쓸 수 있어서 WinFsp는 남겨 두었습니다. 설정 > 앱에서 제거할 수 있습니다."), MB_ICONINFORMATION);

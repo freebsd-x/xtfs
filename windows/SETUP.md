@@ -1,7 +1,7 @@
 # The installer for Windows: a first try, step by step
 
 `xtfs-setup.exe` puts XTFS on a Windows computer: XTFS sticks open as drives when they're plugged
-in, and an icon by the clock closes them. **It has only been built so far, never run on Windows.**
+in, and an icon by the clock closes them. **Version 1.0 ran on Windows once and opened a stick twice, as two drives; 1.1 has that fixed and has not run there yet.**
 Try it with a stick whose files you have somewhere else.
 
 64-bit Windows 10 or 11, and an administrator's password.
@@ -61,6 +61,7 @@ Try it with a stick whose files you have somewhere else.
 
 ## Known
 
+- A stick closed by the icon is opened again only after it was pulled out.
 - The setup file isn't signed, so Windows warns about it (step 1).
 - Windows still shows the stick a second time as a drive it can't read, and may offer to format
   it. Say no.

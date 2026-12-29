@@ -95,6 +95,14 @@ static void by_hand(void) {
     CHECK(count(&w, WATCH_FREE) == WATCH_MAX && !running);
 }
 
+static void whole(void) {
+    const uint64_t made_up[] = {0}, one[] = {1 << 20}, both[] = {0, 4 << 20};
+    CHECK(watch_whole(NULL, 0));
+    CHECK(watch_whole(made_up, 1));
+    CHECK(!watch_whole(one, 1));
+    CHECK(!watch_whole(both, 2));
+}
+
 static void at_random(unsigned seed) {
     struct watch w;
     int in[40] = {0};                       /* which of 40 volumes are plugged in */
@@ -138,6 +146,7 @@ static void at_random(unsigned seed) {
 
 int main(void) {
     by_hand();
+    whole();
     for (unsigned seed = 1; seed <= 20; ++seed) at_random(seed);
     printf("%s: %d checks, %d wrong\n", bad ? "WRONG" : "watch ok", done, bad);
     return bad != 0;

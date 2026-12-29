@@ -542,7 +542,11 @@ const wchar_t *winfs_serve(xtfs_volume *v, struct windisk *d, wchar_t letter, HA
         }
         FspFileSystemStopDispatcher(f);
         served = 1;
-        if (d->gone) bad = L"it was pulled out: what was written in the last seconds may be missing";
+        if (d->gone) {
+            static wchar_t said[120];
+            swprintf(said, 120, L"it was pulled out: what was written in the last seconds may be missing (Windows error %d)", d->gone);
+            bad = said;
+        }
     }
     while (s.opened) closed(s.opened);      /* (those that were still open) */
     /* All of it is on the stick before the drive's letter goes: that's what tells the person

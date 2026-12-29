@@ -8,6 +8,11 @@ static struct watch_slot *slot_of(struct watch *w, struct watch_id id) {
     return NULL;
 }
 
+int watch_whole(const uint64_t *starts, unsigned n) {
+    for (unsigned k = 0; k < n; ++k) if (starts[k]) return 0;
+    return 1;
+}
+
 /* The first letter from D that neither Windows nor a drive of ours (which may not be up yet) has. */
 static int free_letter(const struct watch *w, uint32_t letters) {
     for (unsigned k = 0; k < WATCH_MAX; ++k)
