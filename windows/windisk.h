@@ -8,6 +8,8 @@
 struct windisk {
     HANDLE h;
     uint64_t start, bytes;                  /* of the partition on its disk; an image: 0 and all */
+    uint64_t divided;                       /* windisk_divide: the size of the disk whole */
+    uint32_t sector;                        /* a disk's */
     int is_device, gone;                    /* gone: it was pulled out (by which Windows error it was seen) */
     HANDLE locked[16];                      /* Windows's own volumes on it, held shut */
     unsigned n_locked;
@@ -31,6 +33,11 @@ unsigned windisk_list(struct windisk_info *out, unsigned most);
  * 0, or a message to show. `for_format`: only a removable one, and never the system's. */
 const wchar_t *windisk_open(struct windisk *d, struct xtfs_io *io, const wchar_t *which, int write, int for_format);
 void windisk_close(struct windisk *d);
+/* For a format of a disk whole (`d` opened for it; else nothing is done): from here on `d` and `io`
+ * are the one partition it's to have. And, once that's formatted: the table that says so is written,
+ * and Windows told. Both: 0, or a message to show. */
+const wchar_t *windisk_divide(struct windisk *d, struct xtfs_io *io);
+const wchar_t *windisk_table(struct windisk *d);
 /* Asks a disk whether it's still there (`gone` is set if not): one that's idle doesn't tell by itself. */
 void windisk_ask(struct windisk *d);
 /* Something about the disks and the cards in their readers, to compare: it changes when one comes or goes. */

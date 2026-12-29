@@ -165,13 +165,17 @@ static int do_format(const wchar_t *which, const wchar_t *name) {
     f.uuid[6] = (uint8_t)((f.uuid[6] & 0x0f) | 0x40);
     f.uuid[8] = (uint8_t)((f.uuid[8] & 0x3f) | 0x80);
     f.name = label[0] ? label : NULL;
+    if ((bad = windisk_divide(&d, &io))) { windisk_close(&d); return fail(which, bad); }
     int e = xtfs_format(&io, &f);
     if (!e && !(e = xtfs_mount(&io, XTFS_MOUNT_RO, &v))) { xtfs_info(v, &i); xtfs_abandon(v); }
+    const int divided = d.divided != 0;
+    if (!e) bad = windisk_table(&d);
     windisk_close(&d);
+    if (bad) return fail(which, bad);
     if (e) return e == XTFS_ENOSPC ? fail(which, L"too small (32 MB at least)") : fail_e(which, e);
     /* With the service there (the setup program's), it opens as a drive by itself. */
     if (!service_poke()) wprintf(L"It's XTFS now, %llu MB free. It opens as a drive by itself in a moment.\n", (unsigned long long)(i.free >> 8));
-    else wprintf(L"It's XTFS now, %llu MB free. Open it with: xtfs mount %ls\n", (unsigned long long)(i.free >> 8), which);
+    else wprintf(L"It's XTFS now, %llu MB free. Open it with: xtfs mount %ls%ls\n", (unsigned long long)(i.free >> 8), which, divided && !wcschr(which, L':') ? L":1" : L"");
     return 0;
 }
 

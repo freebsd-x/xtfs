@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "windisk.h"
 #include "watch.h"
+#include "gpt.h"
+#include <ntsecapi.h>
 #include <winioctl.h>
 #include <ntddscsi.h>
 #include <shlobj.h>
@@ -329,6 +331,43 @@ void windisk_close(struct windisk *d) {
     d->h = NULL;
 }
 
+const wchar_t *windisk_divide(struct windisk *d, struct xtfs_io *io) {
+    struct gpt g;
+    if (!d->is_device || d->start) return NULL;
+    if (gpt_plan(&g, d->bytes, d->sector)) return L"too small (32 MB at least)";
+    d->divided = d->bytes;
+    d->start = g.start;
+    d->bytes = g.bytes;
+    io->blocks = d->bytes / XTFS_BLOCK;
+    return NULL;
+}
+
+static int raw(struct windisk *d, uint64_t at, const uint8_t *b, uint32_t n) {
+    OVERLAPPED o = {.Offset = (DWORD)at, .OffsetHigh = (DWORD)(at >> 32)};
+    DWORD got = 0;
+    return WriteFile(d->h, b, n, &got, &o) && got == n;
+}
+
+const wchar_t *windisk_table(struct windisk *d) {
+    uint8_t ids[32], *front, *back;
+    struct gpt g;
+    const wchar_t *bad = NULL;
+    if (!d->divided) return NULL;
+    front = malloc(GPT_FRONT);
+    back = malloc(GPT_BACK_MOST);
+    if (!front || !back || gpt_plan(&g, d->divided, d->sector) || !RtlGenRandom(ids, sizeof ids)) bad = L"no memory for its partition table";
+    else {
+        gpt_make(&g, d->divided, d->sector, ids, ids + 16, front, back);
+        /* (The first copy last: until it's there, the disk is none of ours.) */
+        if (!raw(d, g.back, back, g.back_bytes) || !raw(d, 0, front, GPT_FRONT) || !FlushFileBuffers(d->h)) bad = windisk_why(L"its partition table couldn't be written", GetLastError());
+    }
+    free(front);
+    free(back);
+    while (d->n_locked) CloseHandle(d->locked[--d->n_locked]);
+    ask(d->h, IOCTL_DISK_UPDATE_PROPERTIES, NULL, 0, NULL, 0);
+    return bad;
+}
+
 const wchar_t *windisk_open(struct windisk *d, struct xtfs_io *io, const wchar_t *which, int write, int for_format) {
     wchar_t *end;
     const wchar_t *bad = NULL;
@@ -367,7 +406,7 @@ const wchar_t *windisk_open(struct windisk *d, struct xtfs_io *io, const wchar_t
         else if (!g.Geometry.BytesPerSector || XTFS_BLOCK % g.Geometry.BytesPerSector) bad = L"its sectors are too large";
         else if (write && i.system) bad = L"Windows is on that disk";
         else if (for_format && !i.removable) bad = L"only a USB stick or a memory card is formatted";
-        else if (!part) {
+        else if (d->sector = g.Geometry.BytesPerSector, !part) {
             uint64_t at[128];
             DRIVE_LAYOUT_INFORMATION_EX *l = malloc(LAYOUT);
             d->bytes = (uint64_t)size.Length.QuadPart;
